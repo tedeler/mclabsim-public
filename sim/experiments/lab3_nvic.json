@@ -1,0 +1,126 @@
+{
+  "title": "Lab 3 – NVIC: LED pendulum and HC-SR04 with interrupts",
+  "description": "LED pendulum on port M (PM7 = topmost LED), signal R/L on PL0, HC-SR04 on PD0/PD1, LEDs, push buttons, UART0, printf",
+  "quantumUs": 10,
+  "solution": {
+    "example": "lab03_nvic_pendel",
+    "label": "Reference solution"
+  },
+  "elements": [
+    {
+      "type": "uart",
+      "id": "PC",
+      "label": "UART0 (PA0 RX / PA1 TX) – Terminal 115200 8N1",
+      "rx": "PA0",
+      "tx": "PA1",
+      "baud": 115200,
+      "format": "8N1",
+      "terminal": true
+    },
+    {
+      "type": "pendulum",
+      "label": "8 LEDs on PM0–PM7 (PM7 = LED 7 at the top), signal R/L on PL0: rising edge = left, falling edge = right turning point · starts at 8.3 Hz like the real pendulum, with 1 s afterglow",
+      "frequency": 8.3,
+      "minFrequency": 1,
+      "maxFrequency": 15,
+      "afterglowMs": 1000,
+      "syncMode": "direction",
+      "periodUs": 120000,
+      "columns": 120,
+      "_pins": "LED0 is the topmost LED (tip). On the HAW pendulum this is PM7.",
+      "pins": {
+        "LED0": "PM7",
+        "LED1": "PM6",
+        "LED2": "PM5",
+        "LED3": "PM4",
+        "LED4": "PM3",
+        "LED5": "PM2",
+        "LED6": "PM1",
+        "LED7": "PM0",
+        "SYNC": "PL0"
+      },
+      "labels": {
+        "LED0": "Pendel-LED 7 (oben)",
+        "LED1": "Pendel-LED 6",
+        "LED2": "Pendel-LED 5",
+        "LED3": "Pendel-LED 4",
+        "LED4": "Pendel-LED 3",
+        "LED5": "Pendel-LED 2",
+        "LED6": "Pendel-LED 1",
+        "LED7": "Pendel-LED 0",
+        "SYNC": "Pendel R/L"
+      }
+    },
+    {
+      "type": "hcsr04",
+      "title": "Ultrasonic sensor HC-SR04",
+      "label": "Trigger PD0, echo PD1 · range 3–300 cm, otherwise 200 ms echo",
+      "initial": 65,
+      "min": 0,
+      "max": 350,
+      "unit": "cm",
+      "pins": {
+        "TRIG": "PD0",
+        "ECHO": "PD1"
+      }
+    },
+    {
+      "type": "led",
+      "id": "D1",
+      "label": "D1 (PN1)",
+      "color": "#22c55e",
+      "pin": "PN1"
+    },
+    {
+      "type": "led",
+      "id": "D2",
+      "label": "D2 (PN0)",
+      "color": "#22c55e",
+      "pin": "PN0"
+    },
+    {
+      "type": "led",
+      "id": "D3",
+      "label": "D3 (PF4)",
+      "color": "#22c55e",
+      "pin": "PF4"
+    },
+    {
+      "type": "led",
+      "id": "D4",
+      "label": "D4 (PF0)",
+      "color": "#22c55e",
+      "pin": "PF0"
+    },
+    {
+      "type": "button",
+      "id": "SW1",
+      "label": "USR_SW1 (PJ0)",
+      "pin": "PJ0",
+      "activeLow": true
+    },
+    {
+      "type": "button",
+      "id": "SW2",
+      "label": "USR_SW2 (PJ1)",
+      "pin": "PJ1",
+      "activeLow": true
+    },
+    {
+      "type": "cio",
+      "label": "printf() as in the CCS console (TI run-time library, C$$IO$$)"
+    }
+  ],
+  "scope": {
+    "channels": [
+      "PL0",
+      "PM7",
+      "PD0",
+      "PD1"
+    ],
+    "trigger": {
+      "source": "PL0",
+      "edge": "rising"
+    }
+  }
+}

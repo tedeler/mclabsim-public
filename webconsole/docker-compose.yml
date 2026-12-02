@@ -1,0 +1,64 @@
+# Start:  cd webconsole && docker compose up --build      ->  http://localhost:3000
+# With the Git version in the About dialog (click on the HAW logo):
+#   GIT_COMMIT=$(git rev-parse HEAD) GIT_DATE=$(git log -1 --format=%cI) docker compose up --build
+services:
+  webconsole:
+    build:
+      context: ..
+      dockerfile: webconsole/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-}
+        GIT_BRANCH: ${GIT_BRANCH:-}
+        GIT_DATE: ${GIT_DATE:-}
+        GIT_VERSION: ${GIT_VERSION:-}
+    image: renode4mc-webconsole:latest
+    init: true
+    # Only reachable from this computer: the IDE contains a terminal (a shell in the container) and
+    # nothing asks for a password. To use the web console from another computer on a trusted network:
+    #   R4MC_BIND=0.0.0.0 ./StartDocker.sh      (docs/IDE.md, "Security")
+    ports:
+      - "${R4MC_BIND:-127.0.0.1}:3000:3000"   # web interface + upload + IDE (/ide/)
+      - "${R4MC_BIND:-127.0.0.1}:3333:3333"   # UART WebSocket
+      - "${R4MC_BIND:-127.0.0.1}:3334:3334"   # control WebSocket
+      - "${R4MC_BIND:-127.0.0.1}:3030:3030"   # GDB server of the simulation (gdb: target remote localhost:3030)
+    # Projects of the IDE and the editor settings: Docker volume, survives restarts and new images.
+    # Back up with "Download all projects (ZIP)" in the IDE; delete: docker volume rm webconsole_renode4mc-data
+    volumes:
+      - renode4mc-data:/data
+    environment:
+      HISTORY_URL: http://history:3200
+    # The uploaded firmware is only stored in the RAM file system of the container.
+    # "exec" is required: Renode unpacks its CPU library (tlib) to /tmp and loads it
+    # from there. Otherwise Docker mounts tmpfs with noexec -> "failed to map segment from shared object".
+    tmpfs:
+      - /tmp:exec,mode=1777
+    restart: unless-stopped
+    depends_on:
+      - history
+
+  # History of the projects (docs/IDE.md, "History"): snapshots every few seconds. Its own container
+  # with the projects READ-ONLY and its own volume – the IDE's terminal runs in the other container
+  # and cannot reach the history. Only the web console talks to it (port 3200, not published).
+  history:
+    build:                      # same image as above (built once, from the cache the second time)
+      context: ..
+      dockerfile: webconsole/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-}
+        GIT_BRANCH: ${GIT_BRANCH:-}
+        GIT_DATE: ${GIT_DATE:-}
+    image: renode4mc-webconsole:latest
+    init: true
+    entrypoint: ["node", "/app/history/server.js"]
+    volumes:
+      - renode4mc-data:/data:ro
+      - renode4mc-history:/history
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3200/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+    restart: unless-stopped
+
+volumes:
+  renode4mc-data:
+  renode4mc-history:

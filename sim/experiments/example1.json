@@ -1,0 +1,88 @@
+{
+  "title": "Simple elements",
+  "description": "",
+  "_quantumUs": "no finer time slice (Renode default 100 us)",
+  "quantumUs": 100,
+  "elements": [
+    {
+      "type": "uart",
+      "id": "PC",
+      "rx": "PD4",
+      "tx": "PD5",
+      "baud": 115200,
+      "format": "8N1",
+      "terminal": true,
+      "input": true
+    },
+    {
+      "type": "led",
+      "id": "D1",
+      "label": "D1 (PN1)",
+      "color": "#22c55e",
+      "pin": "PN1"
+    },
+    {
+      "type": "led",
+      "id": "D2",
+      "label": "D2 (PN0)",
+      "color": "#22c55e",
+      "pin": "PN0"
+    },
+    {
+      "type": "led",
+      "id": "D3",
+      "label": "D3 (PF4)",
+      "color": "#22c55e",
+      "pin": "PF4"
+    },
+    {
+      "type": "led",
+      "id": "D4",
+      "label": "D4 (PF0)",
+      "color": "#22c55e",
+      "pin": "PF0"
+    },
+    {
+      "type": "button",
+      "id": "SW1",
+      "label": "USR_SW1 (PJ0)",
+      "pin": "PJ0",
+      "activeLow": true,
+      "pull": "up"
+    },
+    {
+      "type": "button",
+      "id": "SW2",
+      "label": "USR_SW2 (PJ1)",
+      "pin": "PJ1",
+      "activeLow": true,
+      "pull": "up"
+    },
+    {
+      "type": "hcsr04",
+      "title": "Ultrasonic sensor HC-SR04",
+      "label": "Trigger PD0, echo PD1 · range 3–300 cm, otherwise 200 ms echo",
+      "initial": 65,
+      "min": 0,
+      "max": 350,
+      "unit": "cm",
+      "pins": {
+        "TRIG": "PD0",
+        "ECHO": "PD1"
+      }
+    }
+
+  ],
+  "scope": {
+    "channels": [
+      "PN1",
+      "PN0",
+      "PJ0",
+      "PA1"
+    ],
+    "trigger": {
+      "source": "PJ0",
+      "edge": "falling"
+    }
+  }
+}

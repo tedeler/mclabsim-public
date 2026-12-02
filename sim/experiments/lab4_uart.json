@@ -1,0 +1,81 @@
+{
+  "title": "Lab 4 – UART: switch LEDs from the terminal, SW1 interrupt",
+  "description": "UART0 terminal 9600 7N1, LEDs D1–D4, USR_SW1/2 (no pull-up on the board: the firmware must set GPIOPUR), printf",
+  "quantumUs": 10,
+  "solution": {
+    "example": "lab04_uart_leds",
+    "label": "Reference solution"
+  },
+  "elements": [
+    {
+      "type": "uart",
+      "id": "PC",
+      "label": "UART0 (PA0 RX / PA1 TX) – terminal like Tera Term: 9600 bit/s 7N1, local echo, receive CR → CR+LF",
+      "rx": "PA0",
+      "tx": "PA1",
+      "baud": 9600,
+      "format": "7N1",
+      "terminal": true,
+      "localEcho": true,
+      "crlf": true
+    },
+    {
+      "type": "led",
+      "id": "D1",
+      "label": "D1 (PN1)",
+      "color": "#22c55e",
+      "pin": "PN1"
+    },
+    {
+      "type": "led",
+      "id": "D2",
+      "label": "D2 (PN0)",
+      "color": "#22c55e",
+      "pin": "PN0"
+    },
+    {
+      "type": "led",
+      "id": "D3",
+      "label": "D3 (PF4)",
+      "color": "#22c55e",
+      "pin": "PF4"
+    },
+    {
+      "type": "led",
+      "id": "D4",
+      "label": "D4 (PF0)",
+      "color": "#22c55e",
+      "pin": "PF0"
+    },
+    {
+      "type": "button",
+      "id": "SW1",
+      "label": "USR_SW1 (PJ0)",
+      "pin": "PJ0",
+      "activeLow": true
+    },
+    {
+      "type": "button",
+      "id": "SW2",
+      "label": "USR_SW2 (PJ1)",
+      "pin": "PJ1",
+      "activeLow": true
+    },
+    {
+      "type": "cio",
+      "label": "printf() as in the CCS console (TI run-time library, C$$IO$$)"
+    }
+  ],
+  "scope": {
+    "channels": [
+      "PA0",
+      "PA1",
+      "PJ0",
+      "PN1"
+    ],
+    "trigger": {
+      "source": "PA1",
+      "edge": "falling"
+    }
+  }
+}

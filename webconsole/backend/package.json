@@ -1,0 +1,21 @@
+{
+  "name": "renode4mc-webconsole-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Express backend: ELF upload, Renode process management, WebSocket bridges",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test:e2e": "node test/e2e.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "express": "^4.21.2",
+    "http-proxy": "^1.18.1",
+    "multer": "^1.4.5-lts.1",
+    "ws": "^8.18.0"
+  }
+}

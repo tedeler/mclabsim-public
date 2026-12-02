@@ -1,0 +1,11 @@
+bin/
+*.elf
+*.out
+*.map
+build/
+node_modules/
+webconsole/frontend/dist/
+webconsole/backend/public/
+# Musterlösungen: fertige ELFs (ohne Debug-Infos) werden eingecheckt, die Quellen liegen in
+# solutions/ (nur privat; tools/build-solutions.sh)
+!sim/solutions/*.elf

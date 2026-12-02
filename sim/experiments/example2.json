@@ -1,0 +1,89 @@
+{
+  "title": "Example 2 – EK-TM4C1294XL: pendulum display, ultrasonic sensor, UART",
+  "description": "Pendulum display (8 LEDs on PM0–PM7, PM0 = tip, sync on PL0), ultrasonic sensor MB1242 on I2C0, UART0, LEDs D1–D4",
+  "quantumUs": 10,
+  "elements": [
+    {
+      "type": "uart",
+      "id": "PC",
+      "label": "UART0 (PA0 RX / PA1 TX) – virtual COM port",
+      "rx": "PA0",
+      "tx": "PA1",
+      "baud": 115200,
+      "format": "8N1",
+      "terminal": true
+    },
+    {
+      "type": "pendulum",
+      "label": "8 LEDs on PM0–PM7 (PM0 at the top, at the tip; pivot at the bottom), signal on PL0: HIGH = right, LOW = left",
+      "frequency": 10,
+      "minFrequency": 0.1,
+      "maxFrequency": 20,
+      "periodUs": 100000,
+      "columns": 120,
+      "pins": {
+        "LED0": "PM0",
+        "LED1": "PM1",
+        "LED2": "PM2",
+        "LED3": "PM3",
+        "LED4": "PM4",
+        "LED5": "PM5",
+        "LED6": "PM6",
+        "LED7": "PM7",
+        "SYNC": "PL0"
+      },
+      "labels": {
+        "SYNC": "Pendel Sync (HIGH = rechts)"
+      }
+    },
+    {
+      "type": "mb1242",
+      "label": "MB1242 on I2C0, 0x70",
+      "bus": "i2c0",
+      "address": "0x70",
+      "min": 0,
+      "max": 400,
+      "unit": "cm"
+    },
+    {
+      "type": "led",
+      "id": "D1",
+      "label": "D1 (PN1)",
+      "color": "#22c55e",
+      "pin": "PN1"
+    },
+    {
+      "type": "led",
+      "id": "D2",
+      "label": "D2 (PN0)",
+      "color": "#22c55e",
+      "pin": "PN0"
+    },
+    {
+      "type": "led",
+      "id": "D3",
+      "label": "D3 (PF4)",
+      "color": "#22c55e",
+      "pin": "PF4"
+    },
+    {
+      "type": "led",
+      "id": "D4",
+      "label": "D4 (PF0)",
+      "color": "#22c55e",
+      "pin": "PF0"
+    }
+  ],
+  "scope": {
+    "channels": [
+      "PL0",
+      "PM0",
+      "PM7",
+      "PA1"
+    ],
+    "trigger": {
+      "source": "PL0",
+      "edge": "rising"
+    }
+  }
+}

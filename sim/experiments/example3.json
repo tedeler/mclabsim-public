@@ -1,0 +1,41 @@
+{
+  "title": "Example 3 – Timer: PWM and pulse (compare), key press duration (capture)",
+  "description": "4 LEDs on port L, 4 push buttons on port M. LED1 = PWM from Timer0 (T0CCP0), LED2 = pulse from Timer1 (T1CCP0), key 0 on T2CCP0 (Timer2 capture), UART0",
+  "_pins": "LED1/LED2 and key 0 are on CCP pins (GPIOPCTL = 3): PL4 = T0CCP0, PL6 = T1CCP0, PM0 = T2CCP0",
+  "quantumUs": 10,
+  "solution": {
+    "example": "example05_timer_ccp",
+    "label": "Demo (Timer0 PWM, Timer1 pulse, Timer2 capture)"
+  },
+  "elements": [
+    {
+      "type": "uart",
+      "id": "PC",
+      "label": "UART0 (PA0 RX / PA1 TX) – level and key press duration",
+      "rx": "PA0",
+      "tx": "PA1",
+      "baud": 115200,
+      "format": "8N1",
+      "terminal": true
+    },
+    { "type": "led", "id": "LED1", "label": "LED1 (PL4, T0CCP0) PWM", "color": "#22c55e", "pin": "PL4" },
+    { "type": "led", "id": "LED2", "label": "LED2 (PL6, T1CCP0) pulse", "color": "#f59e0b", "pin": "PL6" },
+    { "type": "led", "id": "LED3", "label": "LED3 (PL0) level bit 0", "color": "#3b82f6", "pin": "PL0" },
+    { "type": "led", "id": "LED4", "label": "LED4 (PL1) level bit 1", "color": "#3b82f6", "pin": "PL1" },
+    { "type": "button", "id": "T0", "label": "Key 0: 0 % (PM0, T2CCP0)", "pin": "PM0" },
+    { "type": "button", "id": "T1", "label": "Key 1: 25 % (PM1)", "pin": "PM1" },
+    { "type": "button", "id": "T2", "label": "Key 2: 50 % (PM2)", "pin": "PM2" },
+    { "type": "button", "id": "T3", "label": "Key 3: 100 % (PM3)", "pin": "PM3" }
+  ],
+  "scope": {
+    "channels": ["PL4", "PL6", "PM0", "PA1"],
+    "trigger": { "source": "PL4", "edge": "rising" },
+    "_timebaseUs": "20 ms/div: about 6 PWM periods; for the 1 s pulse of LED2 choose 200 ms/div in the web console",
+    "timebaseUs": 20000,
+    "signals": [
+      { "pin": "PL4", "label": "LED1 / T0CCP0 (PWM)" },
+      { "pin": "PL6", "label": "LED2 / T1CCP0 (pulse)" },
+      { "pin": "PM0", "label": "Key 0 / T2CCP0 (capture)" }
+    ]
+  }
+}

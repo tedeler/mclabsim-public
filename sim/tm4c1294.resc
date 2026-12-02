@@ -1,0 +1,25 @@
+# Generisches Startskript. Variablen werden von "ucsim" gesetzt:
+#   $elf     - Pfad zur .out/.elf-Datei
+using sysbus
+
+include @models/TivaSysCtl.cs
+include @models/TivaGPIOPort.cs
+include @models/TivaTimer.cs
+include @models/UartLine.cs
+include @models/TivaUART.cs
+include @models/UartHostTerminal.cs
+include @models/TivaI2C.cs
+include @models/WebSocketBridge.cs
+include @models/Oscilloscope.cs
+
+mach create "tm4c1294"
+machine LoadPlatformDescription @platforms/tm4c1294ncpdt.repl
+sysbus LoadELF $elf
+
+# Abfrage-Port für die Web-Konsole (Sammelabfragen ohne den langsamen Telnet-Monitor, siehe
+# TivaSysCtl.ServeQueries); ohne Web-Konsole unbenutzt
+$queryPort?=1235
+sysbus.sysctl ServeQueries $queryPort
+
+# Zugriffe auf nicht modellierte Register nicht als Warnung fluten
+logLevel 2

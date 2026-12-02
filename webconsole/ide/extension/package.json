@@ -1,0 +1,25 @@
+{
+  "name": "r4mc-helper",
+  "displayName": "Renode4MC web console",
+  "description": "Build & load into the simulator, debug – buttons in the status bar of the web console IDE",
+  "publisher": "renode4mc",
+  "version": "1.0.0",
+  "license": "MIT",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "r4mc.buildAndLoad", "title": "Build & load into the simulator", "category": "Renode4MC", "icon": "$(play)" },
+      { "command": "r4mc.debug", "title": "Debug in the simulator", "category": "Renode4MC", "icon": "$(debug-alt)" },
+      { "command": "r4mc.currentFile", "title": "Current file (for tasks)", "category": "Renode4MC" }
+    ],
+    "menus": {
+      "commandPalette": [{ "command": "r4mc.currentFile", "when": "false" }],
+      "editor/title/run": [
+        { "command": "r4mc.buildAndLoad", "when": "resourceExtname =~ /^\\.(c|h|s|S)$/ || resourceFilename == Makefile", "group": "navigation@1" },
+        { "command": "r4mc.debug", "when": "resourceExtname =~ /^\\.(c|h|s|S)$/ || resourceFilename == Makefile", "group": "navigation@2" }
+      ]
+    }
+  }
+}

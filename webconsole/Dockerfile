@@ -186,13 +186,16 @@ USER node
 
 VOLUME /data
 
-# 3000 = HTTP (SPA, POST /upload, /api, IDE under /ide/), 3333 = UART WebSocket, 3334 = control WebSocket,
+# 3000 = HTTP (SPA, POST /upload, /api, IDE under /ide/, WebSockets also under /ws/uart and /ws/control),
+# 3333 = UART WebSocket, 3334 = control WebSocket,
 # 3030 = GDB server of the simulation (target remote localhost:3030).
 # Internal (not exposed): 1234 Renode monitor, 1235 query port, 3335 UART TCP, 9000 LED bridge,
 # 3100 OpenVSCode Server (reached through 3000/ide/).
 EXPOSE 3000 3333 3334 3030
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
-  CMD node -e "fetch('http://127.0.0.1:3000/api/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+(process.env.BASE_PATH||'').replace(/\\/+$/,'')+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
+# Platform mode (mclabsim-platform, docs/PLATFORM.md): BASE_PATH=/s/<session>, UART_WS_PORT=0,
+# CONTROL_WS_PORT=0, AUTO_PAUSE_SECONDS=120 – everything through port 3000 under the prefix.
 ENTRYPOINT ["node", "server.js"]

@@ -204,13 +204,26 @@ async function startExperiment(exp) {
   await uart.attach(uartChannels(exp), cfg.renodeStartTimeoutMs, alive);
   await control.attach(exp, cfg.renodeStartTimeoutMs, alive);
   activeExperiment = exp;
+  rearmAutoPause(); // e.g. started through the API while no browser is connected
 }
 
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
-const app = express();
-app.disable('x-powered-by');
+// All routes live on "app"; "root" mounts it under BASE_PATH (empty = at the root as before)
+const BASE = cfg.basePath;
+const app = express.Router();
+const root = express();
+root.disable('x-powered-by');
+// "<base>" -> "<base>/" (the page's relative paths need the slash)
+if (BASE) {
+  root.use((req, res, next) => {
+    if (req.path !== BASE) return next();
+    const q = req.url.indexOf('?');
+    res.redirect(301, `${BASE}/${q >= 0 ? req.url.slice(q) : ''}`);
+  });
+}
+root.use(BASE || '/', app);
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -235,6 +248,19 @@ function isElf(file) {
     fs.closeSync(fd);
   }
 }
+
+/** GET /api/health – for the platform and Docker: backend up, Renode ready, IDE ready */
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    version: process.env.GIT_VERSION || null,
+    basePath: BASE,
+    renode: { running: renode.running, booting: !!renode.booting },
+    ide: { available: ide.available, ready: !!ide.ready },
+    browsers: control.clientCount,
+    autoPaused,
+  });
+});
 
 app.get('/api/experiments', (_req, res) => {
   res.json(experiments.list(cfg.simDir, cfg.experimentsSubdir));
@@ -426,7 +452,7 @@ app.get('/api/ide/status', (_req, res) => {
   res.json({
     available: ide.available,
     running: !!ide.proc,
-    url: '/ide/',
+    url: `${BASE}/ide/`,
     workspace: cfg.workspaceDir,
     projects: ide.available ? ide.projects() : [],
     svd: ide.svdAvailable,
@@ -471,7 +497,7 @@ app.post('/api/ide/build-load', express.json({ limit: '1kb' }), (req, res) => {
     cwd: dir,
     env: {
       ...process.env,
-      R4MC_URL: `http://127.0.0.1:${cfg.httpPort}`,
+      R4MC_URL: `http://127.0.0.1:${cfg.httpPort}${BASE}`,
       R4MC_WORKSPACE: cfg.workspaceDir,
       R4MC_ROOT: cfg.r4mcRoot,
     },
@@ -606,9 +632,28 @@ app.post('/api/reset', async (_req, res) => {
 // Static React frontend + SPA fallback. Hashed assets may be cached for an hour, but
 // index.html must always be revalidated – otherwise, after a rebuild, the browser keeps
 // the cached index.html for up to 1 h and loads the old JS bundle (stale UI).
+// index.html gets <base href> and the run-time settings (BASE_PATH, WebSockets through this port)
+// so that one build works at the root and under any prefix.
+let indexCache = { mtime: 0, html: null };
+function sendIndex(res) {
+  const file = path.join(cfg.publicDir, 'index.html');
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return res.status(404).send('Frontend not built (public/index.html is missing)');
+  }
+  if (st.mtimeMs !== indexCache.mtime) {
+    const settings = JSON.stringify({ base: BASE, wsSameOrigin: true }).replace(/</g, '\\u003c');
+    const inject = `<base href="${BASE}/"><script>window.__R4MC__=${settings}</script>`;
+    indexCache = { mtime: st.mtimeMs, html: fs.readFileSync(file, 'utf8').replace(/<head>/i, (m) => `${m}${inject}`) };
+  }
+  res.set('Cache-Control', 'no-cache').type('html').send(indexCache.html);
+}
+app.get(['/', '/index.html'], (_req, res) => sendIndex(res));
 app.use(
   express.static(cfg.publicDir, {
-    index: 'index.html',
+    index: false,
     maxAge: '1h',
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
@@ -617,20 +662,78 @@ app.use(
 );
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
-  const index = path.join(cfg.publicDir, 'index.html');
-  if (fs.existsSync(index)) return res.sendFile(index, { headers: { 'Cache-Control': 'no-cache' } });
-  res.status(404).send('Frontend not built (public/index.html is missing)');
+  sendIndex(res);
 });
 
-const server = app.listen(cfg.httpPort, () => {
-  console.log(`[server] HTTP on port ${cfg.httpPort}`);
+const server = root.listen(cfg.httpPort, () => {
+  console.log(`[server] HTTP on port ${cfg.httpPort}${BASE ? ` under ${BASE}/` : ''}`);
   console.log(`[server] simulator: ${cfg.simDir} (experiments in ${cfg.experimentsSubdir}/)`);
   ide.start();
 });
-// WebSockets of the IDE (the web console's own WebSockets use the ports 3333/3334)
+// WebSockets through the HTTP port: <base>/ws/uart, <base>/ws/control (also on their own ports
+// 3333/3334 unless UART_WS_PORT/CONTROL_WS_PORT=0) and the IDE (<base>/ide/)
 server.on('upgrade', (req, socket, head) => {
+  const p = (req.url || '').split('?')[0].replace(/\/+$/, '');
+  if (p === `${BASE}/ws/uart`) return uart.wss.handlePathUpgrade(req, socket, head);
+  if (p === `${BASE}/ws/control`) return control.wss.handlePathUpgrade(req, socket, head);
   if (!ide.handleUpgrade(req, socket, head)) socket.destroy();
 });
+
+// ---------------------------------------------------------------------------
+// Auto-pause (AUTO_PAUSE_SECONDS): no browser connected for a while -> pause the simulation,
+// a browser connects again -> continue. Only a simulation that was running is paused (a pause the
+// user made stays), and not while a debugger (GDB) is connected.
+// ---------------------------------------------------------------------------
+let autoPaused = false;
+let autoPauseTimer = null;
+async function autoPauseNow() {
+  autoPauseTimer = null;
+  if (control.clientCount > 0 || autoPaused || !renode.running || !control.attached || control.stopped) return;
+  try {
+    if (cfg.renodeGdbPort > 0) {
+      const g = await control.gdbState(cfg.renodeGdbPort).catch(() => ({}));
+      if (g && g.connected) return;
+    }
+    await control.runMonitor('pause');
+    autoPaused = true;
+    console.log('[server] no browser connected – simulation paused (AUTO_PAUSE_SECONDS)');
+  } catch (e) {
+    console.error(`[server] auto-pause failed: ${e.message}`);
+  }
+}
+async function autoResume() {
+  if (!autoPaused) return;
+  autoPaused = false;
+  try {
+    if (renode.running && control.attached && !control.stopped) {
+      await control.runMonitor('start');
+      console.log('[server] browser connected – simulation continues');
+    }
+  } catch (e) {
+    console.error(`[server] continuing after auto-pause failed: ${e.message}`);
+  }
+}
+/** A new simulation runs: pause it again later if no browser is connected */
+function rearmAutoPause() {
+  if (cfg.autoPauseSeconds <= 0) return;
+  autoPaused = false;
+  if (control.clientCount === 0 && !autoPauseTimer) {
+    autoPauseTimer = setTimeout(() => autoPauseNow(), cfg.autoPauseSeconds * 1000);
+  }
+}
+if (cfg.autoPauseSeconds > 0) {
+  control.onClientCount = (n) => {
+    if (n > 0) {
+      if (autoPauseTimer) clearTimeout(autoPauseTimer);
+      autoPauseTimer = null;
+      autoResume();
+    } else if (!autoPauseTimer) {
+      autoPauseTimer = setTimeout(() => autoPauseNow(), cfg.autoPauseSeconds * 1000);
+    }
+  };
+  // also without any browser since the start
+  autoPauseTimer = setTimeout(() => autoPauseNow(), cfg.autoPauseSeconds * 1000);
+}
 
 // Renode gleich starten: Modelle übersetzen und – bei RENODE_GDB_PORT>0 – die Idle-Maschine laden,
 // damit der GDB-Server auf Port 3030 schon vor dem ersten Upload erreichbar ist (damit wartet auch

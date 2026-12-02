@@ -42,12 +42,15 @@ const BUILD_INFO = {
 export default defineConfig({
   plugins: [react()],
   define: { __BUILD_INFO__: JSON.stringify(BUILD_INFO) },
+  // relative asset paths: the backend serves the page at the root or under BASE_PATH (<base href>)
+  base: './',
   build: { outDir: 'dist', sourcemap: false },
   server: {
     port: 5173,
     proxy: {
       '/upload': 'http://localhost:3000',
       '/api': 'http://localhost:3000',
+      '/ws': { target: 'ws://localhost:3000', ws: true },
     },
   },
 });

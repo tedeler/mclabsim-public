@@ -232,7 +232,7 @@ class Ide {
       '--host', '127.0.0.1',
       '--port', String(c.idePort),
       '--without-connection-token', // only reachable through the backend (127.0.0.1)
-      '--server-base-path', '/ide',
+      '--server-base-path', `${c.basePath || ''}/ide`,
       '--server-data-dir', c.ideDataDir,
       '--user-data-dir', c.ideDataDir,
       '--extensions-dir', this.extensionsDir,
@@ -240,7 +240,7 @@ class Ide {
     ];
     const env = {
       ...process.env,
-      R4MC_URL: `http://127.0.0.1:${c.httpPort}`,
+      R4MC_URL: `http://127.0.0.1:${c.httpPort}${c.basePath || ''}`,
       R4MC_WORKSPACE: c.workspaceDir,
       R4MC_ROOT: c.r4mcRoot,
       // r4mc in the terminal and in the tasks
@@ -271,7 +271,7 @@ class Ide {
       console.error(`[ide] OpenVSCode Server ended (${sig || code}) – restart in ${delay / 1000} s`);
       setTimeout(() => !this.stopping && this.spawn(), delay).unref();
     });
-    console.log(`[ide] OpenVSCode Server on 127.0.0.1:${c.idePort} (under /ide/), workspace ${c.workspaceDir}`);
+    console.log(`[ide] OpenVSCode Server on 127.0.0.1:${c.idePort} (under ${c.basePath || ''}/ide/), workspace ${c.workspaceDir}`);
   }
 
   stop() {
@@ -370,8 +370,11 @@ class Ide {
       if (!this.bin) return res.status(404).type('html').send(UNAVAILABLE_PAGE);
       if (!this.proc) return res.status(503).set('Retry-After', '2').type('html').send(STARTING_PAGE);
       if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) return res.status(403).send('Forbidden (origin)');
-      req.url = req.originalUrl; // the IDE runs under the base path /ide itself
-      if (req.method === 'GET' && /^\/ide\/?(\?|$)/.test(req.url)) return this.serveWorkbench(req, res);
+      req.url = req.originalUrl; // the IDE runs under the base path <BASE_PATH>/ide itself
+      const start = `${this.cfg.basePath || ''}/ide`;
+      if (req.method === 'GET' && (req.url.split('?')[0] === start || req.url.split('?')[0] === `${start}/`)) {
+        return this.serveWorkbench(req, res);
+      }
       this.proxyServer.web(req, res);
     };
   }
@@ -423,7 +426,8 @@ class Ide {
 
   /** For server.on('upgrade'): true if the request belongs to the IDE */
   handleUpgrade(req, socket, head) {
-    if (!req.url.startsWith('/ide/') && req.url !== '/ide') return false;
+    const start = `${this.cfg.basePath || ''}/ide`;
+    if (!req.url.startsWith(`${start}/`) && req.url !== start) return false;
     // only the web console itself: another web page in the same browser must not reach the editor
     // (its terminal is a shell in the container)
     if (!this.proc || !sameOrigin(req)) {

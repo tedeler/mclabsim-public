@@ -18,7 +18,15 @@ import { useSharedSelection } from './context/sharedSelection.js';
  */
 export default function App() {
   const [running, setRunning] = useState(null);
-  const [selectedId, setSelectedId] = useState('');
+  // ?experiment=<id> preselects an experiment (the platform opens a session for an assignment)
+  const [selectedId, setSelectedId] = useState(() => {
+    try {
+      const id = new URLSearchParams(window.location.search).get('experiment') || '';
+      return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
+    } catch {
+      return '';
+    }
+  });
   const [statusKnown, setStatusKnown] = useState(false);
   const [session, setSession] = useState(null);
   const [previewError, setPreviewError] = useState(null);

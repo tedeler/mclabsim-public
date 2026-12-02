@@ -5,11 +5,28 @@ const path = require('path');
 
 const int = (v, d) => (Number.isFinite(parseInt(v, 10)) ? parseInt(v, 10) : d);
 
+/** BASE_PATH "/s/abc/" -> "/s/abc", "" or "/" -> "" (only letters, digits, - _ . / allowed) */
+function basePath(v) {
+  const p = String(v || '').trim().replace(/\/+$/, '');
+  if (!p) return '';
+  if (!/^(\/[A-Za-z0-9._-]+)+$/.test(p)) throw new Error(`Invalid BASE_PATH: ${v}`);
+  return p;
+}
+
 // Standard: Repository-Layout  <repo>/webconsole/backend  ->  <repo>/sim
 const repoSimDir = path.resolve(__dirname, '..', '..', '..', 'sim');
 
 module.exports = Object.freeze({
   httpPort: int(process.env.PORT, 3000),
+  // Path prefix under which a reverse proxy serves the web console, e.g. /s/abc123 (the platform
+  // mclabsim-platform runs one container per session). Everything – page, /api, WebSockets
+  // (<base>/ws/uart, <base>/ws/control) and the IDE (<base>/ide/) – is then under this prefix.
+  // Empty = at the root as before. docs/PLATFORM.md
+  basePath: basePath(process.env.BASE_PATH),
+  // Pause the simulation when no browser has been connected for this many seconds and continue it
+  // when a browser connects again (saves CPU on a shared server). 0 = off (default).
+  autoPauseSeconds: int(process.env.AUTO_PAUSE_SECONDS, 0),
+  // Own ports of the WebSockets (0 = only through the HTTP port under <base>/ws/uart, <base>/ws/control)
   uartWsPort: int(process.env.UART_WS_PORT, 3333),
   controlWsPort: int(process.env.CONTROL_WS_PORT, 3334),
 

@@ -1,7 +1,8 @@
 'use strict';
 
 const net = require('net');
-const { WebSocketServer, WebSocket } = require('ws');
+const { WebSocket } = require('ws');
+const { createWss } = require('./wsServer');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HISTORY_BYTES = 16 * 1024;
@@ -25,7 +26,7 @@ class UartBridge {
     this.renodePort = renodePort; // base port: device on UART n listens on renodePort + n
     this.channels = new Map(); // id -> { id, port, sock, history, historyBytes }
 
-    this.wss = new WebSocketServer({ port: wsPort });
+    this.wss = createWss(wsPort, 'uart');
     this.wss.on('connection', (ws, req) => {
       let id = null;
       try {
@@ -41,7 +42,6 @@ class UartBridge {
         if (c && c.sock && !c.sock.destroyed) c.sock.write(Buffer.from(data));
       });
     });
-    console.log(`[uart] WebSocket on port ${wsPort}`);
   }
 
   /** Channel of a client: the requested device, without id the first one */

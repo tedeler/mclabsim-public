@@ -1,7 +1,8 @@
 'use strict';
 
 const zlib = require('zlib');
-const { WebSocketServer, WebSocket } = require('ws');
+const { WebSocket } = require('ws');
+const { createWss } = require('./wsServer');
 const { MonitorClient } = require('./monitorClient');
 const { QueryClient } = require('./queryClient');
 const experiments = require('./experiments');
@@ -190,9 +191,10 @@ class ControlBridge {
     this.symbols = new Map();
     this.scopeProbes = ''; // in Renode eingestellte Pins (Komma-Liste)
 
-    this.wss = new WebSocketServer({ port: wsPort });
+    this.wss = createWss(wsPort, 'control');
     this.wss.on('connection', (ws) => this._onClient(ws));
-    console.log(`[control] WebSocket on port ${wsPort}`);
+    /** Called with the number of connected browsers after every change (server.js: auto-pause) */
+    this.onClientCount = null;
   }
 
   /**
@@ -393,7 +395,11 @@ class ControlBridge {
   _onClient(ws) {
     ws.signals = new Set();
     ws.scopeSources = [];
-    ws.on('close', () => this._updateScopeProbes().catch(() => {}));
+    ws.on('close', () => {
+      this._updateScopeProbes().catch(() => {});
+      this._clientCountChanged();
+    });
+    this._clientCountChanged();
     this._send(ws, this._hello());
     if (this.experiment) this._send(ws, this._signalsMessage());
     ws.on('message', async (raw) => {
@@ -1267,6 +1273,19 @@ class ControlBridge {
       for (const ws of this.wss.clients) {
         if (ws.readyState === WebSocket.OPEN && ws.signals && ws.signals.size) ws.send(data);
       }
+    }
+  }
+
+  /** Number of connected browsers (control WebSocket) */
+  get clientCount() {
+    return [...this.wss.clients].filter((ws) => ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING).length;
+  }
+
+  _clientCountChanged() {
+    if (typeof this.onClientCount === 'function') {
+      try {
+        this.onClientCount(this.clientCount);
+      } catch { /* only a notification */ }
     }
   }
 

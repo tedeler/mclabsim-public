@@ -51,6 +51,8 @@ if not errorlevel 1 (
     for /f "delims=" %%i in ('git log -1 --format^=%%cI 2^>nul') do set "GIT_DATE=%%i"
     for /f "delims=" %%i in ('git describe --tags --match v[0-9]* 2^>nul') do set "GIT_VERSION=%%i"
 )
+rem download without git (release "Source code (zip)"): version from the file VERSION
+if not defined GIT_VERSION if exist VERSION set /p GIT_VERSION=<VERSION
 
 rem ---- open the browser as soon as the user interface answers (runs alongside docker compose) -----
 rem      gives up after 20 minutes, e.g. if the build fails

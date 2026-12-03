@@ -53,6 +53,11 @@ if command -v git >/dev/null 2>&1 && git rev-parse HEAD >/dev/null 2>&1; then
     GIT_VERSION=$(git describe --tags --match 'v[0-9]*' 2>/dev/null || true)   # release tag, e.g. v0.01
     export GIT_COMMIT GIT_BRANCH GIT_DATE GIT_VERSION
 fi
+# download without git (release "Source code (zip)"): version from the file VERSION
+if [ -z "${GIT_VERSION:-}" ] && [ -f VERSION ]; then
+    GIT_VERSION=$(head -n 1 VERSION | tr -d '\r')
+    export GIT_VERSION
+fi
 
 # ---- open the browser as soon as the user interface answers (runs alongside docker compose) ------
 ready() {

@@ -47,6 +47,7 @@ services:
         GIT_COMMIT: ${GIT_COMMIT:-}
         GIT_BRANCH: ${GIT_BRANCH:-}
         GIT_DATE: ${GIT_DATE:-}
+        GIT_VERSION: ${GIT_VERSION:-}
     image: renode4mc-webconsole:latest
     init: true
     entrypoint: ["node", "/app/history/server.js"]

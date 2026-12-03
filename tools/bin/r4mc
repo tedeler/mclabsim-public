@@ -1,0 +1,3 @@
+#!/bin/sh
+# r4mc – see tools/r4mc.mjs
+exec node "$(dirname "$(readlink -f "$0")")/../r4mc.mjs" "$@"

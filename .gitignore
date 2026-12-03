@@ -1,4 +1,6 @@
 bin/
+# r4mc launcher (Dockerfile: COPY tools/bin) – must be committed, also in the public copy
+!tools/bin/
 *.elf
 *.out
 *.map

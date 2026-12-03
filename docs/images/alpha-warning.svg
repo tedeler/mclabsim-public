@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="176" viewBox="0 0 900 176" role="img" aria-label="Alpha version: bugs are possible, please report them as an issue; the simulation can differ from the real hardware">
+  <!-- Warning banner of README.md (GitHub ignores inline CSS in Markdown, so the colours live in this image) -->
+  <rect x="2" y="2" width="896" height="172" rx="8" fill="#f4a6a6" stroke="#7f0000" stroke-width="4"/>
+  <g transform="translate(26 30)">
+    <path d="M28 0 L56 50 L0 50 Z" fill="#7f0000"/>
+    <rect x="25" y="14" width="6" height="21" rx="2" fill="#f4a6a6"/>
+    <circle cx="28" cy="42" r="3.6" fill="#f4a6a6"/>
+  </g>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" fill="#6b0000">
+    <text x="100" y="52" font-size="27" font-weight="700">ALPHA VERSION – still under development</text>
+    <text x="100" y="86" font-size="17">This simulator is at an early stage and may still contain bugs.</text>
+    <text x="100" y="110" font-size="17">The simulation can <tspan font-weight="700">differ from the real hardware</tspan> (EK-TM4C1294XL) –</text>
+    <text x="100" y="134" font-size="17">when in doubt, the board and the TI data sheet are right.</text>
+    <text x="100" y="158" font-size="17">Please report bugs as an issue: <tspan font-weight="700">https://github.com/tedeler/mclabsim-public/issues</tspan></text>
+  </g>
+</svg>

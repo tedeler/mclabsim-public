@@ -1,5 +1,7 @@
 # renode4mc-haw – programming and simulating the TM4C1294
 
+<a href="https://github.com/tedeler/mclabsim-public/issues"><img src="docs/images/alpha-warning.svg" width="100%" alt="ALPHA VERSION – still under development. The simulator may still contain bugs, and the simulation can differ from the real hardware (EK-TM4C1294XL); when in doubt, the board and the TI data sheet are right. Please report bugs as an issue."></a>
+
 Teaching material for the microcontroller lab at HAW Hamburg with the **EK-TM4C1294XL**
 (TI Tiva C, ARM Cortex-M4F).
 
@@ -21,6 +23,44 @@ Teaching material for the microcontroller lab at HAW Hamburg with the **EK-TM4C1
  IDE in the web console ──Ctrl+Shift+B──▶ build + start in the simulator ──F5──▶ debug (GDB)
 ```
 
+## Getting started
+
+You only need **Git** and **Docker** – the simulator, compiler and editor are inside the container.
+Docker: on Windows and macOS [Docker Desktop](https://docs.docker.com/get-docker/) (start it and wait
+until it is ready), on Linux Docker Engine with the Compose plugin.
+
+**1. Download the release** (once):
+
+```bash
+git clone https://github.com/tedeler/mclabsim-public.git renode4mc-haw
+cd renode4mc-haw
+git checkout v0.07
+```
+
+The message about a "detached HEAD" after `git checkout` is normal.
+
+**2. Start the web console** (in the folder `renode4mc-haw`):
+
+```bash
+./StartDocker.sh            # Linux/macOS
+StartDocker.bat             # Windows (or double-click the file in the Explorer)
+```
+
+The first start builds the Docker image and takes a few minutes. Then the browser opens
+**http://localhost:3000** (if not, open the address yourself). Upload an `.out` file there, or switch to
+**IDE** and write your own program.
+
+**3. Stop:** <kbd>Ctrl</kbd>+<kbd>C</kbd> in the terminal window. If the window is already closed:
+`./StartDocker.sh stop` (Windows: `StartDocker.bat stop`).
+
+**Later: switch to a newer release** (version number from the release page, e.g. `v0.07`):
+
+```bash
+git fetch --tags
+git checkout vX.YY          # the new version
+./StartDocker.sh            # Windows: StartDocker.bat – rebuilds the image
+```
+
 ## Teaser: write, build and debug in the browser
 
 ![Editor and simulator side by side: the debugger stops at a breakpoint, LED D1 lights up](docs/images/ide-debug-side-by-side.png)
@@ -35,7 +75,7 @@ always be restored ([docs/IDE.md](docs/IDE.md)).
 |---|---|
 | ![Build & load: the program runs in the selected experiment](docs/images/ide-build.png) | ![Compiler error in the tool bar, red mark in the editor](docs/images/ide-error.png) |
 
-## Getting started
+## Learning path and documentation
 
 **➜ [Guide: installation, operation and new experiments](docs/GUIDE.md)** – the step-by-step
 introduction (web console with Docker, local installation, how to use it, creating your own experiments).

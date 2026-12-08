@@ -77,6 +77,7 @@ Every element has a `"type"`. Elements with one pin have `"pin"`, elements with 
 | Type | Device | Terminals | Fields (besides `type`, `pin(s)`, `labels`) |
 |---|---|---|---|
 | `led` | LED, HIGH = on (several allowed) | `pin` | `id` (required), `label`, `color` (`"#22c55e"`) |
+| `analog` | potentiometer / voltage source on an analog input of the ADC (several allowed) | `pin` (an AIN pin, see "Analog inputs") | `id` (required), `label`, `initial`, `min`, `max` (volts, 0 … 3.3, default 0 … 3.3), `step` (default 0.01) |
 | `button` | push button (several allowed) | `pin` | `id` (required), `label`, `activeLow` (default `true`: pressed = GND), `pull` (`"up"`, `"down"`, `"none"`) |
 | `bcd` | 7-segment display with BCD inputs (HAW, Lab 1) | `D0`–`D7`, `EN_R`, `EN_L` | `label` |
 | `hexkeypad` | HAW hex keypad 4×4 (active LOW, Lab 1) | `X1`–`X4` (columns, MCU outputs), `Y1`–`Y4` (rows, MCU inputs) | `title`, `label`, `layout`, `riseTimeUs` (default 20) |
@@ -160,6 +161,29 @@ Timers 6/7 have no CCP pins in the 128-pin package. The web console shows an LED
 dimmed (average brightness as seen by the eye). Example: `example3` with the reference solution `example05_timer_ccp`.
 In the monitor: `sysbus.timer0 CcpPins` shows which pins a timer currently uses and their level.
 
+### Analog inputs (ADC)
+
+An `analog` element is a potentiometer between 0 V and 3.3 V on an analog input pin. In the web
+console it gets a slider in the panel **Analog inputs** (with the voltage and the ideal 12-bit result);
+in Renode it sets the voltage of the pin (`sysbus.adc0 SetVoltage <AIN> <volts>`, both ADC modules see
+it). The firmware must configure the pin as an analog input (GPIODEN = 0, GPIOAMSEL = 1) – otherwise the
+ADC reads 0 and the Diagnostics panel reports it. Possible pins (data sheet table 15-1):
+
+| AIN | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Pin | PE3 | PE2 | PE1 | PE0 | PD7 | PD6 | PD5 | PD4 | PE5 | PE4 |
+
+| AIN | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Pin | PB4 | PB5 | PD3 | PD2 | PD1 | PD0 | PK0 | PK1 | PK2 | PK3 |
+
+```json
+{ "type": "analog", "id": "P1", "label": "P1 (PE3, AIN0)", "pin": "PE3", "initial": 1.65 }
+```
+
+Example: `example4` with the reference solution `example06_adc`. Details of the ADC model:
+[SUPPORTED_HARDWARE.md, section 2.8](SUPPORTED_HARDWARE.md#28-adc0adc1--tivaadccs-data-sheet-chapter-15).
+
 ### Pull resistors
 
 `"pull": "up"` for a push button means a resistor **on the board**: when released, the pin reads
@@ -191,7 +215,7 @@ columns) are part of the device model and are not specified.
 }
 ```
 
-The existing experiments (`example1` … `example3`, `lab1_gpio` … `lab4_uart`) are also good templates.
+The existing experiments (`example1` … `example4`, `lab1_gpio` … `lab4_uart`) are also good templates.
 The board LEDs D1–D4 (PN1, PN0, PF4, PF0) and push buttons USR_SW1/2 (PJ0, PJ1) are normal `led` and
 `button` elements; an experiment without them does not show them.
 

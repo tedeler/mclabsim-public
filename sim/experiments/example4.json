@@ -1,0 +1,32 @@
+{
+  "title": "Example 4 – ADC: potentiometers, temperature sensor, digital comparator",
+  "description": "Two potentiometers on the analog inputs AIN0 (PE3) and AIN1 (PE2), board LEDs D1–D4, UART0. Demo: Timer0 triggers ADC0 sequencer 1 every 100 ms, D1–D3 = bar graph of P1, D4 = alarm of P2 with hysteresis (digital comparator)",
+  "_pins": "AIN pins: data sheet table 15-1 (PE3 = AIN0, PE2 = AIN1). The firmware must set GPIOAMSEL and clear GPIODEN for them.",
+  "quantumUs": 10,
+  "solution": {
+    "example": "example06_adc",
+    "label": "Demo (ADC0 sequencer 1, timer trigger, temperature sensor, comparator)"
+  },
+  "elements": [
+    {
+      "type": "uart",
+      "id": "PC",
+      "label": "UART0 (PA0 RX / PA1 TX) – measured values",
+      "rx": "PA0",
+      "tx": "PA1",
+      "baud": 115200,
+      "format": "8N1",
+      "terminal": true
+    },
+    { "type": "analog", "id": "P1", "label": "P1 (PE3, AIN0)", "pin": "PE3", "initial": 1.65 },
+    { "type": "analog", "id": "P2", "label": "P2 (PE2, AIN1)", "pin": "PE2", "initial": 0.5 },
+    { "type": "led", "id": "D1", "label": "D1 (PN1) P1 > 1/4", "color": "#22c55e", "pin": "PN1" },
+    { "type": "led", "id": "D2", "label": "D2 (PN0) P1 > 2/4", "color": "#22c55e", "pin": "PN0" },
+    { "type": "led", "id": "D3", "label": "D3 (PF4) P1 > 3/4", "color": "#22c55e", "pin": "PF4" },
+    { "type": "led", "id": "D4", "label": "D4 (PF0) alarm P2", "color": "#ef4444", "pin": "PF0" }
+  ],
+  "scope": {
+    "channels": ["PA1", "PN1", "PF0"],
+    "timebaseUs": 50000
+  }
+}

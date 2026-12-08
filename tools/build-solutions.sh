@@ -30,7 +30,7 @@ fi
 OUT=${OUT:-$ROOT/sim/solutions}
 SOLUTIONS_DIR=${SOLUTIONS_DIR:-$ROOT/solutions}
 PREBUILT=$ROOT/sim/solutions
-EXAMPLES="example05_timer_ccp"
+EXAMPLES="example05_timer_ccp example06_adc"
 
 build() { # <name> <source directory>
     "$CC" -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -O0 -g -Wall -nostartfiles --specs=nano.specs \

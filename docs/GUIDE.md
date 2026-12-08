@@ -286,6 +286,7 @@ simply not work in these cases; the simulator also tells you the reason.
 | Simple elements | `example1.json` | LEDs D1–D4, USR_SW1/2 (with pull-up on the board), UART0, HC-SR04 on PD0/PD1 – for your own exercises, e.g. `example01_blinky` |
 | Example 2 – pendulum display | `example2.json` | pendulum display with ultrasonic sensor and UART (your own program) |
 | Example 3 – Timer: PWM, pulse, capture | `example3.json` | timer demo `example05_timer_ccp` (button "Reference solution") |
+| Example 4 – ADC: potentiometers, temperature sensor, digital comparator | `example4.json` | ADC demo `example06_adc` (button "Reference solution") |
 | Lab 1 – GPIO: hex keypad and BCD display | `lab1_gpio.json` | reference solution `lab01_hexkeypad_bcd` |
 | Lab 2 – LED pendulum with HC-SR04 | `lab2_pendel.json` | reference solution `lab02_led_pendel` |
 | Lab 3 – NVIC | `lab3_nvic.json` | reference solution `lab03_nvic_pendel` |

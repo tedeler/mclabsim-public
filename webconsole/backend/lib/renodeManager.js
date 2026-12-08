@@ -23,6 +23,7 @@ const BASE_MODELS = [
   'TivaSysCtl.cs',
   'TivaGPIOPort.cs',
   'TivaTimer.cs',
+  'TivaADC.cs',
   'UartLine.cs',
   'TivaUART.cs',
   'UartHostTerminal.cs',

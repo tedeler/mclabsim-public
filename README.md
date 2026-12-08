@@ -34,7 +34,7 @@ until it is ready), on Linux Docker Engine with the Compose plugin.
 ```bash
 git clone https://github.com/tedeler/mclabsim-public.git renode4mc-haw
 cd renode4mc-haw
-git checkout v0.07
+git checkout v0.08
 ```
 
 The message about a "detached HEAD" after `git checkout` is normal.
@@ -105,7 +105,7 @@ Web console (only Docker needed, Renode is inside the container):
 | Path | Contents |
 |---|---|
 | `examples/example01_blinky` | example with `main.c`, CCS `.projectspec`, `Makefile`, README |
-| `sim/solutions/` | reference solutions as ready-made ELF files for the web console (Lab 1–4, timer demo `example05_timer_ccp`) |
+| `sim/solutions/` | reference solutions as ready-made ELF files for the web console (Lab 1–4, timer demo `example05_timer_ccp`, ADC demo `example06_adc`) |
 | `tools/build-solutions.sh`, `tools/gcc/` | build the reference solutions with gcc for the web console (`sim/solutions/`); without their sources the ready-made ELFs are used |
 | `tools/tm4c.mk` | common `make` rules: looks for TI Arm Clang (CCS), otherwise arm-none-eabi-gcc; `make toolchain` shows the result; `make load` starts the program in the web console |
 | `tools/r4mc.mjs` | `r4mc build\|load\|clean`: build a project and load it into the web console (used by the IDE) |
@@ -134,7 +134,8 @@ Web console (only Docker needed, Renode is inside the container):
 | I2C 0–9 as master; devices SSD1306 OLED, MaxBotix MB1242 | ✔ (element types `oled`, `mb1242` in experiment files; MB1242 in Example 2) |
 | keypad 4×3 with matrix wiring, key input in the browser | ✔ (web console) |
 | pendulum display (8 LEDs, 10 Hz, sync signal), afterglow image in the browser | ✔ (Example 2 of the web console) |
-| ADC, SysTick test | planned |
+| ADC0/1: 4 sample sequencers, FIFOs, triggers (processor, timer, GPIO, continuous), priorities, averaging, digital comparators, interrupts; inputs as pin voltages | ✔ (PLL handshake for `ADC0_CC_R` as on the chip; no µDMA) |
+| SysTick test | planned |
 
 Details per peripheral and the differences from the real chip: [docs/SUPPORTED_HARDWARE.md](docs/SUPPORTED_HARDWARE.md).
 

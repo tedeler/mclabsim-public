@@ -7,6 +7,7 @@ import Led from './Led.jsx';
 import PushButton from './PushButton.jsx';
 import OledDisplay from './OledDisplay.jsx';
 import DistanceSensor from './DistanceSensor.jsx';
+import AnalogInputs from './AnalogInputs.jsx';
 import Keypad from './Keypad.jsx';
 import PendulumDisplay from './PendulumDisplay.jsx';
 import Widget from './Widget.jsx';
@@ -225,6 +226,8 @@ function usePanels(experiment, scopeOn, simOn) {
           />
         ),
       });
+    if (e.analogs?.length > 0)
+      list.push({ id: 'analog', title: 'Analog inputs', zone: 'control', grow: 0, el: <AnalogInputs inputs={e.analogs} /> });
     list.push({ id: 'diag', title: 'Diagnostics', zone: 'control', grow: 0, minH: 90, el: <Diagnostics /> });
     return list;
   }, [e, scopeOn, simOn]);

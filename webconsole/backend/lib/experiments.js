@@ -62,6 +62,11 @@ function validate(cfg, file) {
   if (cfg.bcd) assertPath(cfg.bcd.path, `${file} bcd`);
   if (cfg.cio) assertPath(cfg.cio.path, `${file} cio`);
   if (cfg.sensor) assertPath(cfg.sensor.path, `${file} sensor`);
+  (cfg.analogs || []).forEach((a, i) => {
+    assert(typeof a.id === 'string' && a.id, `${file} analogs[${i}]: id is missing`);
+    assertPath(a.path, `${file} analogs[${i}]`);
+    assert(Number.isInteger(a.ain) && a.ain >= 0 && a.ain <= 19, `${file} analogs[${i}].ain`);
+  });
   if (cfg.pendulum) {
     const pd = cfg.pendulum;
     assertPath(pd.path, `${file} pendulum`);
@@ -198,6 +203,7 @@ function publicView(cfg) {
     bcd: rest.bcd && { ...rest.bcd, path: undefined },
     cio: rest.cio && { ...rest.cio, path: undefined },
     sensor: rest.sensor && { ...rest.sensor, path: undefined },
+    analogs: (rest.analogs || []).map(({ path: _p, ...a }) => a),
     pendulum: rest.pendulum && { ...rest.pendulum, path: undefined },
     uarts: (rest.uarts || []).map(({ path: _p, ...u }) => u),
     reset: !!rest.reset,

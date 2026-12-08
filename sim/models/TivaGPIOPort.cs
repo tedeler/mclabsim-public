@@ -14,7 +14,14 @@
 //  * Widerstände auf der Platine (nicht im Chip): ExternalPullUp / ExternalPullDown (Bitmaske der Pins),
 //    gesetzt vom Versuch ("pull": "up" eines Tasters in der Versuchs-JSON). Sie wirken wie PUR/PDR,
 //    bleiben bei einem Reset erhalten; ein Pull der Firmware in die Gegenrichtung hat Vorrang.
-// Alle anderen Register (Treiberstärke, ODR, PCTL, AMSEL, ...) werden nur gespeichert.
+//  * Analogeingänge für den ADC (sim/models/TivaADC.cs): SetAnalogInput legt eine Spannung von außen
+//    an den Pin (Monitor: sysbus.gpioE SetAnalogInput 3 1.65 = AIN0), PinVoltage liefert, was der ADC
+//    misst (analoge Quelle, sonst 0 V / 3,3 V des digitalen Pegels). GPIOAMSEL wird vom ADC abgefragt
+//    (IsAnalogMode).
+//  * GPIOADCCTL (10.3.2.2): ein Interrupt-Ereignis eines Pins mit GPIOIM = 1 und ADCEN = 1 schickt
+//    einen Trigger-Puls an die ADC-Module (ADCEMUX = 0x4). Ist GPIOADCCTL von Port B 0, triggert PB4
+//    trotzdem (Legacy-Modus laut Datenblatt).
+// Alle anderen Register (Treiberstärke, ODR, PCTL, ...) werden nur gespeichert.
 //
 // Strenge Prüfung (Warnungen erscheinen in der Web-Konsole unter "Diagnose"), je Pin einmal:
 //  * Eingang gelesen, aber DEN = 0                -> liest immer 0
@@ -169,9 +176,52 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             return ownMachine.LocalTimeSource.ElapsedVirtualTime.TotalMicroseconds;
         }
 
+        // Spannung von außen an den Pin legen (z. B. Potentiometer am ADC-Eingang). Der digitale
+        // Empfänger sieht HIGH ab VDD/2. ReleaseInput nimmt die Quelle wieder weg.
+        public void SetAnalogInput(int pin, double volts)
+        {
+            if(pin < 0 || pin > 7) return;
+            // Monitor übergibt Zahlen u. U. als float (1.65 -> 1,6499999761): auf 1 µV runden
+            analogVolts[pin] = Math.Max(0.0, Math.Round(volts, 6));
+            analogSet |= 1u << pin;
+            DriveInput(pin, volts >= Vdd / 2);
+        }
+
+        // Spannung am Pin, wie der ADC sie misst: analoge Quelle; sonst der digitale Pegel (0 V bzw.
+        // VDD). floating = Pin offen (niemand treibt, kein Pull-up/-down): der Wert ist dann zufällig.
+        public double PinVoltage(int pin, out bool floating)
+        {
+            floating = false;
+            if(pin < 0 || pin > 7) { floating = true; return 0; }
+            if((analogSet & (1u << pin)) != 0 && (OutputEnabled() & (1u << pin)) == 0) return analogVolts[pin];
+            int pad;
+            lock(padLock) { pad = ComputePad(pin); }
+            if(pad == 2) { floating = true; return 0; }
+            return pad == 1 ? Vdd : 0.0;
+        }
+
+        // GPIOAMSEL: Analog-Isolation des Pins aufgehoben (für ADC-Eingänge nötig, 15.4.1 Schritt 5)
+        public bool IsAnalogMode(int pin)
+        {
+            uint v;
+            other.TryGetValue(Amsel, out v);
+            return pin >= 0 && pin < 8 && ((v >> pin) & 1) != 0;
+        }
+
+        public bool IsDigitalEnabled(int pin)
+        {
+            return pin >= 0 && pin < 8 && ((den >> pin) & 1) != 0;
+        }
+
         public override void OnGPIO(int number, bool value)
         {
             if(number < 0 || number > 7) return;
+            analogSet &= ~(1u << number);
+            DriveInput(number, value);
+        }
+
+        private void DriveInput(int number, bool value)
+        {
             uint bit = 1u << number;
             uint old = ReceiverLevels();
             inputDriven |= bit;
@@ -187,6 +237,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             if(number < 0 || number > 7) return;
             uint old = ReceiverLevels();
             inputDriven &= ~(1u << number);
+            analogSet &= ~(1u << number);
             DetectEdges(old, ReceiverLevels());
             UpdateInterrupt();
             UpdatePads();
@@ -549,6 +600,8 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             // IBE=1: beide Flanken; sonst IEV=1 steigend, IEV=0 fallend
             uint trigger = (ibe & changed) | (~ibe & ((iev & rising) | (~iev & falling)));
             ris |= trigger & edgeSensitive;
+            // Flanken-Interrupt eines Pins mit GPIOIM und ADCEN: ein Trigger-Puls an den ADC
+            if((trigger & edgeSensitive & im & AdcEnabledPins()) != 0) sysCtl.RaiseAdcTrigger(AdcTriggerGpio);
         }
 
         private void UpdateInterrupt()
@@ -556,9 +609,23 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             // Pegelgesteuerte Interrupts folgen dem Pegel (IEV=1: bei High, IEV=0: bei Low)
             uint levels = ReceiverLevels();
             uint levelEvents = isLevel & ((iev & levels) | (~iev & ~levels));
+            uint oldLevelEvents = ris & isLevel;
             ris = (ris & ~isLevel) | levelEvents;
             ris &= 0xFF;
+            // Pegel-Interrupt: nur EIN Puls beim Einsetzen (10.3.2.2: "the ADC sample sequence will run
+            // only one time ... if the level remains the same")
+            if((levelEvents & ~oldLevelEvents & im & AdcEnabledPins()) != 0) sysCtl.RaiseAdcTrigger(AdcTriggerGpio);
             IRQ.Set((ris & im) != 0);
+        }
+
+        // Pins, die den ADC triggern dürfen (GPIOADCCTL; Port B ohne Einstellung: PB4, Legacy-Modus)
+        private uint AdcEnabledPins()
+        {
+            uint v;
+            other.TryGetValue(Adcctl, out v);
+            v &= 0xFF;
+            if(v == 0 && portName == "B") v = 0x10;
+            return v;
         }
 
         private string Pin(int i)
@@ -598,8 +665,10 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         private const long RcgcGpio = 0x608;
         private const long Dir = 0x400, Is = 0x404, Ibe = 0x408, Iev = 0x40C, Im = 0x410, Ris = 0x414,
                            Mis = 0x418, Icr = 0x41C, Afsel = 0x420, Pur = 0x510, Pdr = 0x514,
-                           Den = 0x51C, Lock = 0x520, Cr = 0x524, Pctl = 0x52C, Pp = 0xFC0;
+                           Den = 0x51C, Lock = 0x520, Cr = 0x524, Amsel = 0x528, Pctl = 0x52C, Adcctl = 0x530, Pp = 0xFC0;
         private const uint LockKey = 0x4C4F434B;
+        private const int AdcTriggerGpio = 0x4;          // ADCEMUX: External (GPIO Pins)
+        private const double Vdd = 3.3;
 
         private readonly TivaSysCtl sysCtl;
         private readonly int clockBit;
@@ -609,6 +678,8 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         private uint extPu, extPd; // Pull-Widerstände auf der Platine (kein Reset)
         private bool locked;
         private uint inputDriven, inputValue, drivenLevels;
+        private uint analogSet;                    // Pins mit analoger Quelle (SetAnalogInput)
+        private readonly double[] analogVolts = new double[8];
         private bool clockWarned;
         private HashSet<string> warned;
         private Dictionary<long, uint> other;

@@ -1,6 +1,6 @@
 // Plattform: Tiva TM4C1294NCPDT (EK-TM4C1294XL), vereinfacht.
 // Modelliert: Cortex-M4F + NVIC (SysTick), 1 MB Flash, 256 KB SRAM, Bit-Banding,
-// SYSCTL (Clock-Gating), GPIO A-Q, Timer 0-7, UART 0-7, I2C 0-9 (Master).
+// SYSCTL (Clock-Gating), GPIO A-Q, Timer 0-7, ADC 0-1, UART 0-7, I2C 0-9 (Master).
 // Takt: Reset-Takt PIOSC = 16 MHz.
 // Adressen, Clock-Bits und IRQs wie in common/tm4c1294ncpdt.h; prüfen mit  python3 tools/check_header.py
 // nvic@N: N = IRQ-Nummer = INT_<Name> - 16 (INT_ zählt die Vektortabelle), z. B. Timer0A = 35 - 16 = 19.
@@ -177,6 +177,24 @@ timer7: Timers.TivaTimer @ sysbus 0x400E1000
     clockBit: 7
     IRQA -> nvic@100
     IRQB -> nvic@101
+
+// ADC0/ADC1 (TivaADC), je ein IRQ pro Sample Sequencer (INT_ADCnSS0..3). Eingänge AIN0..19 sind Pins
+// (Tabelle 15-1), Spannung z. B.  sysbus.adc0 SetVoltage 0 1.65  (AIN0 = PE3, gilt für beide Module)
+adc0: Analog.TivaADC @ sysbus 0x40038000
+    sysCtl: sysctl
+    clockBit: 0
+    IRQ0 -> nvic@14
+    IRQ1 -> nvic@15
+    IRQ2 -> nvic@16
+    IRQ3 -> nvic@17
+
+adc1: Analog.TivaADC @ sysbus 0x40039000
+    sysCtl: sysctl
+    clockBit: 1
+    IRQ0 -> nvic@46
+    IRQ1 -> nvic@47
+    IRQ2 -> nvic@48
+    IRQ3 -> nvic@49
 
 // UART0..7 (TivaUART). UART0 = virtueller COM-Port des Boards (PA0 RX / PA1 TX).
 // Die Leitung wird als Flanken mit Zeitstempel übertragen (models/UartLine.cs). Gegenstelle ist

@@ -164,6 +164,14 @@ for e in repl:
         pruefe(rcgc_bit('RCGCI2C', nummer=n) == int(e['werte'].get('clockBit', -1)),
                f'repl {name}: clockBit does not match SYSCTL_RCGCI2C_R{n}')
         pruefe_irq(e, 'IRQ', f'I2C{n}')
+    elif typ.endswith('TivaADC'):
+        n = int(re.search(r'(\d+)$', name).group(1))
+        gesehen.add(f'ADC{n}')
+        pruefe(reg(f'ADC{n}_ACTSS_R') == adr, f'repl {name}: address 0x{adr:08X}, header ADC{n}_ACTSS_R = 0x{REG.get(f"ADC{n}_ACTSS_R", 0):08X}')
+        pruefe(rcgc_bit('RCGCADC', nummer=n) == int(e['werte'].get('clockBit', -1)),
+               f'repl {name}: clockBit does not match SYSCTL_RCGCADC_R{n}')
+        for ss in range(4):
+            pruefe_irq(e, f'IRQ{ss}', f'ADC{n}SS{ss}')
     elif typ.endswith('TivaSysCtl'):
         pruefe(reg('SYSCTL_DID0_R') == adr, f'repl {name}: address 0x{adr:08X}, header SYSCTL_DID0_R')
     elif typ.endswith('NVIC'):
@@ -201,7 +209,7 @@ else:
 
 # Module des Headers, die im Simulator fehlen
 for art, muster in (('GPIO', r'GPIO_PORT([A-Z])(?:_AHB)?_DATA_BITS_R'), ('TIMER', r'TIMER(\d)_CFG_R'),
-                    ('UART', r'UART(\d)_DR_R'), ('I2C', r'I2C(\d)_MSA_R')):
+                    ('UART', r'UART(\d)_DR_R'), ('I2C', r'I2C(\d)_MSA_R'), ('ADC', r'ADC(\d)_ACTSS_R')):
     for name in REG:
         m = re.fullmatch(muster, name)
         if m and f'{art}{m.group(1)}' not in gesehen:
@@ -260,14 +268,14 @@ def pruefe_modell(datei, basis_register, offsets, bits, masken=None, sysctl=None
 pruefe_modell('TivaGPIOPort.cs', 'GPIO_PORTA_AHB_DATA_BITS_R',
               {'Data': 'DATA', 'Dir': 'DIR', 'Is': 'IS', 'Ibe': 'IBE', 'Iev': 'IEV', 'Im': 'IM', 'Ris': 'RIS',
                'Mis': 'MIS', 'Icr': 'ICR', 'Afsel': 'AFSEL', 'Pur': 'PUR', 'Pdr': 'PDR', 'Den': 'DEN', 'Pctl': 'PCTL',
-               'Pp': 'PP'},
-              {}, sysctl={'RcgcGpio': 'SYSCTL_RCGCGPIO_R'}, praefix='GPIO_PORTA_AHB_')
+               'Amsel': 'AMSEL', 'Adcctl': 'ADCCTL', 'Pp': 'PP'},
+              {'AdcTriggerGpio': 'ADC_EMUX_EM0_EXTERNAL'}, sysctl={'RcgcGpio': 'SYSCTL_RCGCGPIO_R'}, praefix='GPIO_PORTA_AHB_')
 pruefe_modell('TivaTimer.cs', 'TIMER0_CFG_R',
               {'Cfg': 'CFG', 'TamR': 'TAMR', 'TbmR': 'TBMR', 'Ctl': 'CTL', 'Sync': 'SYNC', 'Imr': 'IMR',
                'Ris': 'RIS', 'Mis': 'MIS', 'Icr': 'ICR', 'TailR': 'TAILR', 'TbilR': 'TBILR',
                'TamatchR': 'TAMATCHR', 'TbmatchR': 'TBMATCHR', 'TapR': 'TAPR', 'TbpR': 'TBPR', 'TapmR': 'TAPMR',
                'TbpmR': 'TBPMR', 'TaR': 'TAR', 'TbR': 'TBR', 'TaV': 'TAV', 'TbV': 'TBV', 'TaPs': 'TAPS', 'TbPs': 'TBPS',
-               'Pp': 'PP', 'Cc': 'CC'},
+               'Pp': 'PP', 'Cc': 'CC', 'Adcev': 'ADCEV'},
               {'CfgMask': 'TIMER_CFG_M', 'TnmrMask': 'TIMER_TAMR_TAMR_M', 'TnmrOneShot': 'TIMER_TAMR_TAMR_1_SHOT',
                'TnmrPeriodic': 'TIMER_TAMR_TAMR_PERIOD', 'TnmrCapture': 'TIMER_TAMR_TAMR_CAP',
                'MrCmr': 'TIMER_TAMR_TACMR', 'MrTcact': 'TIMER_TAMR_TCACT_M', 'MrAms': 'TIMER_TAMR_TAAMS', 'MrCdir': 'TIMER_TAMR_TACDIR',
@@ -280,8 +288,13 @@ pruefe_modell('TivaTimer.cs', 'TIMER0_CFG_R',
                'RisTbtoris': 'TIMER_RIS_TBTORIS', 'RisCaeris': 'TIMER_RIS_CAERIS', 'RisCberis': 'TIMER_RIS_CBERIS',
                'ImTatoim': 'TIMER_IMR_TATOIM', 'ImTbtoim': 'TIMER_IMR_TBTOIM', 'ImCaeim': 'TIMER_IMR_CAEIM',
                'ImCbeim': 'TIMER_IMR_CBEIM', 'RisTamris': 'TIMER_RIS_TAMRIS', 'RisTbmris': 'TIMER_RIS_TBMRIS',
-               'ImTamim': 'TIMER_IMR_TAMIM', 'ImTbmim': 'TIMER_IMR_TBMIM'},
-              masken={'ImrMask': 'TIMER_IMR_', 'MrMask': 'TIMER_TAMR_'}, sysctl={'RcgcTimer': 'SYSCTL_RCGCTIMER_R'})
+               'ImTamim': 'TIMER_IMR_TAMIM', 'ImTbmim': 'TIMER_IMR_TBMIM',
+               'CtlTaote': 'TIMER_CTL_TAOTE', 'CtlTbote': 'TIMER_CTL_TBOTE',
+               'AdcevTatoadcen': 'TIMER_ADCEV_TATOADCEN', 'AdcevCaeadcen': 'TIMER_ADCEV_CAEADCEN',
+               'AdcevTamadcen': 'TIMER_ADCEV_TAMADCEN', 'AdcevTbtoadcen': 'TIMER_ADCEV_TBTOADCEN',
+               'AdcevCbeadcen': 'TIMER_ADCEV_CBEADCEN', 'AdcevTbmadcen': 'TIMER_ADCEV_TBMADCEN',
+               'AdcTriggerTimer': 'ADC_EMUX_EM0_TIMER'},
+              masken={'ImrMask': 'TIMER_IMR_', 'MrMask': 'TIMER_TAMR_', 'AdcevMask': 'TIMER_ADCEV_'}, sysctl={'RcgcTimer': 'SYSCTL_RCGCTIMER_R'})
 pruefe_modell('TivaUART.cs', 'UART0_DR_R',
               {'Dr': 'DR', 'Rsr': 'RSR', 'Fr': 'FR', 'Ilpr': 'ILPR', 'Ibrd': 'IBRD', 'Fbrd': 'FBRD', 'Lcrh': 'LCRH',
                'Ctl': 'CTL', 'Ifls': 'IFLS', 'Im': 'IM', 'Ris': 'RIS', 'Mis': 'MIS', 'Icr': 'ICR', 'Dmactl': 'DMACTL',
@@ -306,12 +319,30 @@ pruefe_modell('TivaI2C.cs', 'I2C0_MSA_R',
                'StAdrAck': 'I2C_MCS_ADRACK', 'StDatAck': 'I2C_MCS_DATACK', 'StIdle': 'I2C_MCS_IDLE',
                'StBusBsy': 'I2C_MCS_BUSBSY', 'McrMfe': 'I2C_MCR_MFE'},
               sysctl={'RcgcI2c': 'SYSCTL_RCGCI2C_R'})
+pruefe_modell('TivaADC.cs', 'ADC0_ACTSS_R',
+              {'Actss': 'ACTSS', 'Ris': 'RIS', 'Im': 'IM', 'Isc': 'ISC', 'Ostat': 'OSTAT', 'Emux': 'EMUX',
+               'Ustat': 'USTAT', 'Tssel': 'TSSEL', 'Sspri': 'SSPRI', 'Spc': 'SPC', 'Pssi': 'PSSI', 'Sac': 'SAC',
+               'Dcisc': 'DCISC', 'Ctl': 'CTL', 'Ssmux0': 'SSMUX0', 'Ssctl0': 'SSCTL0', 'Ssfifo0': 'SSFIFO0',
+               'Ssfstat0': 'SSFSTAT0', 'Ssop0': 'SSOP0', 'Ssdc0': 'SSDC0', 'Ssemux0': 'SSEMUX0', 'Sstsh0': 'SSTSH0',
+               'Ssmux3': 'SSMUX3', 'Ssctl3': 'SSCTL3', 'Ssfifo3': 'SSFIFO3', 'Ssfstat3': 'SSFSTAT3', 'Sstsh3': 'SSTSH3',
+               'Dcric': 'DCRIC', 'Dcctl0': 'DCCTL0', 'Dccmp0': 'DCCMP0', 'Pp': 'PP', 'Pc': 'PC', 'Cc': 'CC'},
+              {'ActssBusy': 'ADC_ACTSS_BUSY', 'RisInrdc': 'ADC_RIS_INRDC', 'PssiGsync': 'ADC_PSSI_GSYNC',
+               'PssiSyncwait': 'ADC_PSSI_SYNCWAIT', 'CtlVref': 'ADC_CTL_VREF_M', 'CtlD': 'ADC_SSCTL0_D0',
+               'CtlEnd': 'ADC_SSCTL0_END0', 'CtlIe': 'ADC_SSCTL0_IE0', 'CtlTs': 'ADC_SSCTL0_TS0',
+               'FstatEmpty': 'ADC_SSFSTAT0_EMPTY', 'FstatFull': 'ADC_SSFSTAT0_FULL', 'DcctlCie': 'ADC_DCCTL0_CIE',
+               'DcctlCte': 'ADC_DCCTL0_CTE', 'EmAlways': 'ADC_EMUX_EM0_ALWAYS', 'EmNever': 'ADC_EMUX_EM0_NEVER',
+               'CcCsMask': 'ADC_CC_CS_M', 'CcCsSyspll': 'ADC_CC_CS_SYSPLL', 'CcCsPiosc': 'ADC_CC_CS_PIOSC',
+               'CcCsMosc': 'ADC_CC_CS_MOSC'},
+              masken={'ImMask': 'ADC_IM_', 'ActssMask': 'ADC_ACTSS_', 'DcctlMask': 'ADC_DCCTL0_'},
+              sysctl={'RcgcAdc': 'SYSCTL_RCGCADC_R'})
 k = pruefe_modell('TivaSysCtl.cs', 'SYSCTL_DID0_R', {},
                   {'RsclkcfgMemtimu': 'SYSCTL_RSCLKCFG_MEMTIMU', 'RsclkcfgNewfreq': 'SYSCTL_RSCLKCFG_NEWFREQ',
                    'RsclkcfgUsepll': 'SYSCTL_RSCLKCFG_USEPLL', 'PllstatLock': 'SYSCTL_PLLSTAT_LOCK',
-                   'RisPlllris': 'SYSCTL_RIS_PLLLRIS', 'RisMoscpupris': 'SYSCTL_RIS_MOSCPUPRIS'},
+                   'RisPlllris': 'SYSCTL_RIS_PLLLRIS', 'RisMoscpupris': 'SYSCTL_RIS_MOSCPUPRIS',
+                   'Pllfreq0Pllpwr': 'SYSCTL_PLLFREQ0_PLLPWR', 'AltclkRtcosc': 'SYSCTL_ALTCLKCFG_ALTCLK_RTCOSC',
+                   'AltclkLfiosc': 'SYSCTL_ALTCLKCFG_ALTCLK_LFIOSC'},
                   sysctl={'Did0': 'SYSCTL_DID0_R', 'Did1': 'SYSCTL_DID1_R', 'RcgcBase': 'SYSCTL_RCGCWD_R',
-                          'Ris': 'SYSCTL_RIS_R', 'Rsclkcfg': 'SYSCTL_RSCLKCFG_R', 'Pllfreq0': 'SYSCTL_PLLFREQ0_R',
+                          'Ris': 'SYSCTL_RIS_R', 'Rsclkcfg': 'SYSCTL_RSCLKCFG_R', 'Altclkcfg': 'SYSCTL_ALTCLKCFG_R', 'Pllfreq0': 'SYSCTL_PLLFREQ0_R',
                           'Pllfreq1': 'SYSCTL_PLLFREQ1_R', 'Pllstat': 'SYSCTL_PLLSTAT_R',
                           'ScgcBase': 'SYSCTL_SCGCWD_R', 'DcgcBase': 'SYSCTL_DCGCWD_R', 'PrBase': 'SYSCTL_PRWD_R'})
 soll_did0 = sum(konst(n) or 0 for n in ('SYSCTL_DID0_VER_1', 'SYSCTL_DID0_CLASS_TM4C129'))

@@ -5,6 +5,7 @@ using sysbus
 include @models/TivaSysCtl.cs
 include @models/TivaGPIOPort.cs
 include @models/TivaTimer.cs
+include @models/TivaADC.cs
 include @models/UartLine.cs
 include @models/TivaUART.cs
 include @models/UartHostTerminal.cs

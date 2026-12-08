@@ -371,6 +371,14 @@ body.ws-resizing, body.ws-resizing * { cursor: col-resize !important; user-selec
 .btn.icon { font-size: 15px; padding: 1px 8px; line-height: 1.2; }
 .board-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 22px; }
 .sensor-line { display: flex; align-items: center; gap: 14px; }
+.analog-input { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; }
+.analog-input + .analog-input { border-top: 1px solid var(--border, rgba(127,127,127,.25)); }
+.analog-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.analog-label { font-weight: 600; }
+.analog-value { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.analog-bar { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.analog-fill { height: 100%; background: var(--accent); transition: width .05s; }
+.analog-hint { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .sensor-line .sensor-range { flex: 1; min-width: 0; }
 .sensor-scene { height: 30px; }
 .sensor-device { top: 4px; }

@@ -77,6 +77,8 @@ const MAX_DIAGNOSTICS = 100;
  *   { type: "button", id, pressed }            Taster (id aus der Versuchs-JSON)
  *   { type: "keypad", row, col, pressed }      Keypad: Zeile/Spalte der Matrix, nicht die Taste
  *   { type: "sensor", value }                  Distanz in cm
+ *   { type: "analog", id, value }              Spannung in V am AIN-Pin des Elements "id" (Versuchs-
+ *                                              element "analog"); Monitor: sysbus.adc0 SetVoltage <AIN> <V>
  *   { type: "pendulum", frequency }            Pendelfrequenz in Hz (Pendeldisplay)
  *   { type: "uartconfig", id?, baud, format }  setting of the UART device "id" (experiment element
  *                                              type "uart"; without id: the first device), e.g. 9600,
@@ -522,6 +524,15 @@ class ControlBridge {
         if (!Number.isFinite(v)) throw new Error('Invalid sensor value');
         // Renode-Monitor-Syntax für "sensor.Distance = <Wert>"
         await run(`${exp.sensor.path} Distance ${Math.min(max, Math.max(min, v))}`);
+        break;
+      }
+      case 'analog': {
+        const a = (exp.analogs || []).find((x) => x.id === msg.id);
+        if (!a) throw new Error(`Unknown analog input: ${msg.id}`);
+        const v = Number(msg.value);
+        if (!Number.isFinite(v)) throw new Error('Invalid voltage');
+        const volts = Math.min(a.max ?? 3.3, Math.max(a.min ?? 0, v));
+        await run(`${a.path} SetVoltage ${a.ain} ${volts.toFixed(4)}`);
         break;
       }
       case 'reset': {

@@ -33,9 +33,12 @@
 //    TnCINTD unterdrückt TnTORIS
 //  * CCP-Pins nach Tabelle 13-2 (GPIOPCTL = 3), werden selbst gefunden (sysbus.gpioX). Ein Pin wirkt
 //    nur mit GPIOAFSEL = 1, GPIODEN = 1 und PCTL = 3 – sonst sieht der Pin nichts vom Timer.
+//  * ADC-Trigger (13.3.7): TnOTE in GPTMCTL und das Ereignis in GPTMADCEV (Time-out TnTOADCEN, Match
+//    TnMADCEN, Capture-Event CnEADCEN) schicken einen Puls an die ADC-Module (ADCEMUX = 0x5). Die
+//    Trigger aller Timer sind verODERt.
 //  * Clock-Gating über RCGCTIMER (Offset 0x604)
 // Nicht modelliert (Warnung, sobald die Firmware es benutzt): Input Edge-Count (TnMR = 0x3, TnCMR = 0),
-// RTC (CFG = 0x1), Capture-Match (CnMIM), Wait-on-Trigger, Snapshot, ADC-/uDMA-Trigger, SYNC.
+// RTC (CFG = 0x1), Capture-Match (CnMIM), Wait-on-Trigger, Snapshot, uDMA-Trigger, SYNC.
 //
 // Strenge Prüfung (Warnungen erscheinen in der Web-Konsole unter "Diagnose"):
 //  * CFG oder TnMR (außer TCACT) geändert, während ein Timer läuft (Datenblatt 13.4: vorher TnEN = 0)
@@ -133,6 +136,7 @@ namespace Antmicro.Renode.Peripherals.Timers
                 case Pp: return 0x0; // 16/32-Bit-Timer (SIZE = 0)
                 case Cc: return cc;
                 case Sync: return 0;
+                case Adcev: return adcev;
                 default:
                     // Anzeige der Web-Konsole (alle Register des Moduls) liest still
                     if(!TivaSysCtl.Peeking)
@@ -187,6 +191,14 @@ namespace Antmicro.Renode.Peripherals.Timers
                     cc = value & 1;
                     if(cc != 0) Warn("altclk", "GPTMCC.ALTCLK = 1 (alternate clock) is not modelled in the simulator: the timer keeps running with the system clock.");
                     break;
+                case Adcev:
+                    if((value & ~(AdcevTatoadcen | AdcevTamadcen | AdcevCaeadcen | AdcevTbtoadcen | AdcevTbmadcen | AdcevCbeadcen)) != 0)
+                    {
+                        Warn("adcevBits", string.Format("GPTMADCEV = 0x{0:X}: modelled ADC triggers are time-out, mode match and capture event; capture match and RTC never trigger.", value));
+                    }
+                    adcev = value & AdcevMask;
+                    CheckAdcTrigger();
+                    break;
                 case Sync:
                     if(value != 0) Warn("sync", "GPTMSYNC is not modelled in the simulator (ignored).");
                     break;
@@ -206,7 +218,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public void Reset()
         {
             foreach(var t in timers) t.Enabled = false;
-            cfg = 0; ctl = 0; imr = 0; ris = 0; cc = 0;
+            cfg = 0; ctl = 0; imr = 0; ris = 0; cc = 0; adcev = 0;
             mr = new uint[2];
             ilr = new uint[] { 0xFFFFFFFF, 0xFFFF };
             pr = new uint[2];
@@ -275,9 +287,9 @@ namespace Antmicro.Renode.Peripherals.Timers
 
         private void WriteControl(uint value)
         {
-            if((value & ~(CtlTaen | CtlTastall | CtlTaevent | CtlTapwml | CtlTben | CtlTbstall | CtlTbevent | CtlTbpwml)) != 0)
+            if((value & ~(CtlTaen | CtlTastall | CtlTaevent | CtlTapwml | CtlTaote | CtlTben | CtlTbstall | CtlTbevent | CtlTbpwml | CtlTbote)) != 0)
             {
-                Warn("ctlBits", string.Format("GPTMCTL = 0x{0:X}: RTCEN and the output trigger (TnOTE) are not modelled.", value));
+                Warn("ctlBits", string.Format("GPTMCTL = 0x{0:X}: RTCEN is not modelled.", value));
             }
             for(int h = 0; h < 2; h++)
             {
@@ -288,6 +300,7 @@ namespace Antmicro.Renode.Peripherals.Timers
             }
             uint old = ctl;
             ctl = value & 0x7F7F;
+            CheckAdcTrigger();
             bool startA = (ctl & CtlTaen) != 0 && (old & CtlTaen) == 0;
             bool startB = (ctl & CtlTben) != 0 && (old & CtlTben) == 0;
             if(startA) CheckStart(0);
@@ -638,6 +651,7 @@ namespace Antmicro.Renode.Peripherals.Timers
             {
                 ris |= half == 0 ? RisTatoris : RisTbtoris;
             }
+            AdcTrigger(half, half == 0 ? AdcevTatoadcen : AdcevTbtoadcen);
             if(CompareActive(half)) TimeoutAction(half, at);
             if(run[half] == Kind.OneShot)
             {
@@ -696,6 +710,30 @@ namespace Antmicro.Renode.Peripherals.Timers
         private void SetMatch(int half)
         {
             ris |= half == 0 ? RisTamris : RisTbmris;
+            AdcTrigger(half, half == 0 ? AdcevTamadcen : AdcevTbmadcen);
+        }
+
+        // ---- ADC-Trigger (13.3.7) ----------------------------------------------------------------
+
+        // Ereignis 'eventBit' (GPTMADCEV) der Hälfte: Puls an die ADC-Module, wenn TnOTE gesetzt ist
+        private void AdcTrigger(int half, uint eventBit)
+        {
+            if((ctl & (half == 0 ? CtlTaote : CtlTbote)) == 0 || (adcev & eventBit) == 0) return;
+            sysCtl.RaiseAdcTrigger(AdcTriggerTimer);
+        }
+
+        // TnOTE ohne Ereignis in GPTMADCEV: beim TM4C129 kommt dann KEIN Trigger (anders als beim
+        // TM4C123; TivaWare TimerControlTrigger setzt deshalb auch TnTOADCEN)
+        private void CheckAdcTrigger()
+        {
+            if((ctl & CtlTaote) != 0 && (adcev & 0x1F) == 0)
+            {
+                Warn("oteA", "GPTMCTL.TAOTE = 1, but no timer A event is enabled in GPTMADCEV (e.g. TATOADCEN): the timer does not trigger the ADC.");
+            }
+            if((ctl & CtlTbote) != 0 && (adcev & 0xF00) == 0)
+            {
+                Warn("oteB", "GPTMCTL.TBOTE = 1, but no timer B event is enabled in GPTMADCEV (e.g. TBTOADCEN): the timer does not trigger the ADC.");
+            }
         }
 
         // Neue Periode One-Shot/Periodic: Abschnitt 0 bis zum Match, Abschnitt 1 bis zum Time-out
@@ -853,6 +891,7 @@ namespace Antmicro.Renode.Peripherals.Timers
                 if(!(ev == 3 || (ev == 0 && level) || (ev == 1 && !level))) continue;
                 captured[h] = Counter(h, true) & 0xFFFFFF;
                 ris |= h == 0 ? RisCaeris : RisCberis;
+                AdcTrigger(h, h == 0 ? AdcevCaeadcen : AdcevCbeadcen);
             }
             UpdateIrq();
         }
@@ -963,9 +1002,14 @@ namespace Antmicro.Renode.Peripherals.Timers
                            Mis = 0x020, Icr = 0x024, TailR = 0x028, TbilR = 0x02C, TamatchR = 0x030,
                            TbmatchR = 0x034, TapR = 0x038, TbpR = 0x03C, TapmR = 0x040, TbpmR = 0x044,
                            TaR = 0x048, TbR = 0x04C, TaV = 0x050, TbV = 0x054, TaPs = 0x05C, TbPs = 0x060,
-                           Sync = 0x010, Pp = 0xFC0, Cc = 0xFC8;
+                           Sync = 0x010, Adcev = 0x070, Pp = 0xFC0, Cc = 0xFC8;
         private const uint CtlTaen = 1u << 0, CtlTastall = 1u << 1, CtlTaevent = 3u << 2, CtlTapwml = 1u << 6,
-                           CtlTben = 1u << 8, CtlTbstall = 1u << 9, CtlTbevent = 3u << 10, CtlTbpwml = 1u << 14;
+                           CtlTben = 1u << 8, CtlTbstall = 1u << 9, CtlTbevent = 3u << 10, CtlTbpwml = 1u << 14,
+                           CtlTaote = 1u << 5, CtlTbote = 1u << 13;
+        private const uint AdcevTatoadcen = 1u << 0, AdcevCaeadcen = 1u << 2, AdcevTamadcen = 1u << 4,
+                           AdcevTbtoadcen = 1u << 8, AdcevCbeadcen = 1u << 10, AdcevTbmadcen = 1u << 11;
+        private const uint AdcevMask = 0x0F1F;
+        private const int AdcTriggerTimer = 0x5;            // ADCEMUX: Timer
         private const uint MrCmr = 1u << 2, MrAms = 1u << 3, MrCdir = 1u << 4, MrMie = 1u << 5, MrWot = 1u << 6,
                            MrSnaps = 1u << 7, MrIld = 1u << 8, MrPwmie = 1u << 9, MrMrsu = 1u << 10, MrPlo = 1u << 11,
                            MrCintd = 1u << 12, MrTcact = 7u << 13;
@@ -985,7 +1029,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         private readonly ulong frequency;
         private readonly double tickUs;
         private readonly LimitTimer[] timers;
-        private uint cfg, ctl, imr, ris, cc;
+        private uint cfg, ctl, imr, ris, cc, adcev;
         private uint[] mr, ilr, pr, match, pmr;
         private uint[] matchEff, pmrEff;          // wirksamer Match-Wert (TnMRSU)
         private uint[] curIlr, curPr;             // Werte der laufenden Periode (TnILD)

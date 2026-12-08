@@ -142,6 +142,12 @@ function hex(n) {
 
 const LABEL = { label: F.str, title: F.str };
 
+// Analog inputs of the ADC (data sheet table 15-1): pin -> AIN number; supply voltage of the board
+const AIN_PINS = ['PE3', 'PE2', 'PE1', 'PE0', 'PD7', 'PD6', 'PD5', 'PD4', 'PE5', 'PE4',
+  'PB4', 'PB5', 'PD3', 'PD2', 'PD1', 'PD0', 'PK0', 'PK1', 'PK2', 'PK3'];
+const AIN_OF_PIN = Object.fromEntries(AIN_PINS.map((p, i) => [p, i]));
+const VDD = 3.3;
+
 const TYPES = {
   led: {
     gui: 'leds',
@@ -163,6 +169,34 @@ const TYPES = {
       pull: F.oneOf('up', 'down', 'none'),
     },
     pins: (el) => [{ key: 'pin', pin: el.pin, dir: 'ext', label: shortLabel(el) }],
+  },
+
+  analog: {
+    gui: 'analogs',
+    list: true,
+    desc: 'potentiometer / voltage source on an analog input AIN0..AIN19 of the ADC (slider in the browser, 0..3.3 V)',
+    fields: {
+      id: { check: F.re(ELEMENT_ID_RE, 'name like "P1"'), required: true },
+      label: F.str,
+      pin: { check: F.pin, required: true },
+      initial: F.num(0, VDD),
+      min: F.num(0, VDD),
+      max: F.num(0, VDD),
+      step: F.num(0.0001, 1),
+    },
+    pins: (el) => [{ key: 'pin', pin: el.pin, dir: 'ext', label: shortLabel(el) }],
+    check: (el) => {
+      const errs = [];
+      if (typeof el.pin === 'string' && AIN_OF_PIN[el.pin] === undefined) {
+        errs.push(`pin: ${el.pin} is not an analog input – AIN pins: ${Object.entries(AIN_OF_PIN).map(([p, n]) => `${p} = AIN${n}`).join(', ')}`);
+      }
+      const lo = el.min ?? 0;
+      const hi = el.max ?? VDD;
+      const v = el.initial ?? lo;
+      if (!(lo < hi)) errs.push('min < max (volts)');
+      else if (v < lo || v > hi) errs.push('min <= initial <= max (volts)');
+      return errs;
+    },
   },
 
   uart: {
@@ -818,6 +852,27 @@ function generate(spec, id, items, warnings, uartDevices) {
         p[el.pull] |= 1 << pinNumber(el.pin);
         pulls.set(port, p);
       }
+      continue;
+    }
+    if (el.type === 'analog') {
+      // voltage at the pin (sim/models/TivaGPIOPort.cs SetAnalogInput via the ADC); both ADC modules
+      // see the same pin, so adc0 is enough
+      const ain = AIN_OF_PIN[el.pin];
+      const min = el.min ?? 0;
+      const max = el.max ?? VDD;
+      const initial = el.initial ?? min;
+      (config.analogs = config.analogs || []).push({
+        id: el.id,
+        label: el.label ?? `${el.id} (${el.pin}, AIN${ain})`,
+        pin: el.pin,
+        ain,
+        path: 'sysbus.adc0',
+        min,
+        max,
+        initial,
+        step: el.step ?? 0.01,
+      });
+      rescExtra.push(`sysbus.adc0 SetVoltage ${ain} ${initial}`);
       continue;
     }
     if (el.type === 'uart') continue; // UART devices: see config.uarts, .repl and .resc below

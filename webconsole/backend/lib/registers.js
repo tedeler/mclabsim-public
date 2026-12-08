@@ -5,7 +5,7 @@
  * (dieselben Namen wie im Code der Studierenden, z. B. UART0_FR_R).
  *
  * Angezeigt werden nur Module, die der Simulator modelliert: SYSCTL, GPIO A–Q, UART0–7, TIMER0–7,
- * I2C0–9 (nur Master-Register), NVIC und SysTick. Gelesen wird in Renode mit
+ * ADC0–1, I2C0–9 (nur Master-Register), NVIC und SysTick. Gelesen wird in Renode mit
  * "sysbus.sysctl PeekRegisters" ohne Nebenwirkung (kein Zeichen aus dem FIFO, keine Warnung bei
  * fehlendem Takt).
  */
@@ -22,6 +22,7 @@ function moduleOf(name) {
   if ((m = /^GPIO_PORT([A-Q])(?:_AHB)?_(\w+)$/.exec(name))) return `GPIO ${m[1]}`;
   if ((m = /^UART(\d)_\w+$/.exec(name))) return `UART${m[1]}`;
   if ((m = /^TIMER(\d)_\w+$/.exec(name))) return `TIMER${m[1]}`;
+  if ((m = /^ADC(\d)_\w+$/.exec(name))) return `ADC${m[1]}`;
   if ((m = /^I2C(\d)_(M\w+|PP|PC)$/.exec(name))) return `I2C${m[1]}`;
   if (/^NVIC_ST_(CTRL|RELOAD)$/.test(name)) return 'SysTick'; // CURRENT nur vom CPU-Thread lesbar
   if (/^NVIC_(EN|DIS|PEND|UNPEND|ACTIVE)\d$|^NVIC_PRI\d+$|^NVIC_(INT_CTRL|VTABLE|APINT|SYS_CTRL|CFG_CTRL|SYS_PRI[123]|SYS_HND_CTRL|FAULT_STAT|HFAULT_STAT|MM_ADDR|FAULT_ADDR)$/.test(name)) {
@@ -56,7 +57,7 @@ function load(headerPath) {
   }
   for (const list of Object.values(byModule)) list.sort((a, b) => a.addr - b.addr);
   const order = (n) => {
-    const k = ['SYSCTL', 'NVIC', 'SysTick', 'GPIO', 'UART', 'TIMER', 'I2C'].findIndex((p) => n.startsWith(p));
+    const k = ['SYSCTL', 'NVIC', 'SysTick', 'GPIO', 'UART', 'TIMER', 'ADC', 'I2C'].findIndex((p) => n.startsWith(p));
     return `${k}${n.replace(/\d+$/, (d) => d.padStart(2, '0'))}`;
   };
   const modules = Object.keys(byModule).sort((a, b) => order(a).localeCompare(order(b)));

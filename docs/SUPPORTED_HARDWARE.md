@@ -8,9 +8,10 @@ in [`sim/models/`](../sim/models). Addresses, clock bits and IRQ numbers are tak
 
 Reference: data sheet TM4C1294NCPDT (SPMS433). Chapter numbers below refer to it.
 
-**Rule of thumb:** everything that the labs need (clock gating, GPIO, timers, UART, interrupts) behaves
-like the data sheet at register level. The simulator is **not cycle-accurate**, and it does not
-model the analogue side, the bus fabric or most of the "big" peripherals (ADC, SSI, USB, Ethernet, …).
+**Rule of thumb:** everything that the labs need (clock gating, GPIO, timers, UART, ADC, interrupts)
+behaves like the data sheet at register level. The simulator is **not cycle-accurate**, and apart from
+the ADC inputs it does not model the analogue side, the bus fabric or most of the "big" peripherals
+(SSI, USB, Ethernet, …).
 Where the firmware uses something that is not modelled or is misconfigured, the models print a warning
 (web console: panel **Diagnostics**) instead of failing silently – on the board the program would simply
 not work.
@@ -28,6 +29,7 @@ not work.
 | System control (SYSCTL) | `sysctl` | `0x400FE000` | `TivaSysCtl.cs` | clock gating, system clock, IDs |
 | GPIO ports A–H, J–N, P, Q (15 ports) | `gpioA` … `gpioQ` | `0x40058000` … `0x40066000` (AHB) | `TivaGPIOPort.cs` | |
 | General-purpose timers 0–7 | `timer0` … `timer7` | `0x40030000` … `0x40035000`, `0x400E0000`, `0x400E1000` | `TivaTimer.cs` | |
+| ADC 0–1 | `adc0`, `adc1` | `0x40038000`, `0x40039000` | `TivaADC.cs` | 4 sample sequencers each, inputs AIN0–19 shared |
 | UART 0–7 | `uart0` … `uart7` | `0x4000C000` … `0x40013000` | `TivaUART.cs` (+ `UartLine.cs`) | UART0 = virtual COM port of the board |
 | I2C 0–9 | `i2c0` … `i2c9` | `0x40020000` … `0x40023000`, `0x400C0000` … `0x400C3000`, `0x400B8000`, `0x400B9000` | `TivaI2C.cs` | master only |
 | Oscilloscope (simulator only) | `scope` | `0xF0001000` (placeholder) | `Oscilloscope.cs` | not part of the chip, used by the web console |
@@ -77,7 +79,7 @@ with the sizes of the TM4C1294NCPDT, bit-banding for peripherals and SRAM (drive
   no protection), and writes to the flash area do not cause a fault.
 - **No ROM** at `0x01000000`: `ROM_*` functions of TivaWare do not exist in the simulation – link
   driverlib from flash instead.
-- **Accesses to addresses without a model** (e.g. ADC, SSI) do not cause a bus fault; Renode logs them
+- **Accesses to addresses without a model** (e.g. SSI, PWM) do not cause a bus fault; Renode logs them
   and reads 0.
 - Low-power modes: `WFI` is supported (the CPU sleeps until the next interrupt, the web console shows
   awake/sleeping time). Sleep and deep-sleep clock gating (`SCGC*`/`DCGC*`) are only stored.
@@ -128,13 +130,17 @@ with the sizes of the TM4C1294NCPDT, bit-banding for peripherals and SRAM (drive
 - **Ports P and Q have no interrupt.** On the chip each of their pins has its own interrupt
   (`INT_GPIOP0…7`, `INT_GPIOQ0…7`); the port model has only one IRQ output, so these are not
   connected.
-- **Only digital levels**: 0, 1 or "floating". No voltages, no rise times, no drive strength
-  (`GPIODR2R/4R/8R/12R`), no open-drain (`GPIOODR`), no analogue mode (`GPIOAMSEL`), no slew rate –
-  these registers are only stored.
+- **Only digital levels** for the digital side: 0, 1 or "floating". No rise times, no drive strength
+  (`GPIODR2R/4R/8R/12R`), no open-drain (`GPIOODR`), no slew rate – these registers are only stored.
+  For the ADC a pin can carry a voltage (`SetAnalogInput`, see 2.8); `GPIOAMSEL` is evaluated by the
+  ADC.
 - A floating input reads as a deterministic 0; on the board it is undefined.
 - `GPIOPCTL` is only evaluated by the peripherals that use pins (UART, timer CCP). All other
   alternate functions (SSI, I2C, PWM, …) have no effect on the pins.
-- No `GPIOADCCTL`/`GPIODMACTL` (ADC/µDMA trigger), no `GPIOSI` (summary interrupt for P/Q),
+- `GPIOADCCTL` (ADC trigger, 10.3.2.2) is modelled: an interrupt event of a pin with `GPIOIM` and
+  `ADCEN` set sends one trigger pulse to the ADC (edge: per edge, level: once when it becomes active;
+  PB4 also triggers while `GPIOADCCTL` of port B is 0, legacy mode).
+- No `GPIODMACTL` (µDMA trigger), no `GPIOSI` (summary interrupt for P/Q),
   no wake-up from hibernation.
 - Push buttons in the web console do not bounce, so debouncing code cannot be tested.
 
@@ -150,6 +156,9 @@ with the sizes of the TM4C1294NCPDT, bit-banding for peripherals and SRAM (drive
 - Input edge-time capture (16 bit, `TnMR = 0x3`, `TnCMR = 1`) on the CCP pin.
 - Interrupts `GPTMIMR`/`RIS`/`MIS`/`ICR` (time-out, match, capture event), `TnCINTD`.
 - CCP pins as in table 13-2 (`GPIOPCTL = 3`), found automatically.
+- ADC trigger (13.3.7): `TnOTE` in `GPTMCTL` together with an event in `GPTMADCEV` (time-out,
+  match, capture event) triggers the ADC (`ADCEMUX = 0x5`). As on the TM4C129, `TnOTE` alone does
+  **not** trigger (warning).
 - Clock gating via `RCGCTIMER`.
 - Strict checks (warnings): configuration changed while the timer runs, reserved or unmodelled modes,
   values too large for 16-bit mode, timer started with `TnILR = 0`, CCP mode without a CCP pin.
@@ -161,7 +170,7 @@ with the sizes of the TM4C1294NCPDT, bit-banding for peripherals and SRAM (drive
   simulator are wrong by the corresponding factor (e.g. 7.5× too long at 120 MHz).
 - **Not modelled** (with a warning when used): input edge-count mode (`TnMR = 0x3`, `TnCMR = 0`),
   RTC mode (`GPTMCFG = 0x1`), capture match (`CnMIM`), wait-on-trigger (daisy chain), snapshot
-  mode, ADC and µDMA trigger, `GPTMSYNC`, `GPTMCC.ALTCLK` (alternate clock).
+  mode, µDMA trigger, capture match and RTC as ADC trigger, `GPTMSYNC`, `GPTMCC.ALTCLK` (alternate clock).
 - Time resolution is one Renode quantum (10 µs in the lab environments); interrupts are therefore
   delivered up to one quantum later than on the board.
 
@@ -232,6 +241,67 @@ Not part of the chip. Records the level of up to 16 pins as a probe would see it
 externally driven input, pull-up/pull-down or floating) with virtual time and 1 µs resolution. Only
 digital levels, no analogue voltages.
 
+### 2.8 ADC0/ADC1 – `TivaADC.cs` (data sheet chapter 15)
+
+**Modelled:**
+
+- Four sample sequencers per module (8/4/4/1 steps) with `ADCSSMUXn`, `ADCSSEMUXn` (AIN0–AIN19),
+  `ADCSSCTLn` (`Dn` differential, `ENDn`, `IEn`, `TSn` temperature sensor), `ADCSSOPn`/`ADCSSDCn`
+  (result to the FIFO or to a digital comparator) and `ADCSSTSHn`. Missing `END`: warning, the
+  sequence ends after the last step.
+- Result FIFOs with `ADCSSFSTATn` (head/tail pointer, EMPTY, FULL), overflow (`ADCOSTAT`, the new
+  value is dropped) and underflow (`ADCUSTAT`, the read returns 0, the pointers do not move).
+- Triggers (`ADCEMUX`): processor (`ADCPSSI`), GPIO (`GPIOADCCTL`), timer (`TnOTE` + `GPTMADCEV`),
+  never (0xE, also blocks `ADCPSSI`) and always (0xF, continuous sampling). A trigger is stored once
+  and only accepted while `ASENn = 1`. `SYNCWAIT`/`GSYNC` start the sequences of both modules together.
+- Priorities (`ADCSSPRI`): when the converter is free, the waiting sequence with the lowest priority
+  value starts; a running sequence finishes first. A high-priority continuous sequencer starves the
+  others, as described in 15.3.2.4.
+- Timing: one result takes 2^AVG · (NSH + 12) ADC clocks, plus the pause of `ADCPC` (16/48/112 clocks)
+  between conversions and `ADCSPC.PHASE` clocks when starting from idle. `ADCACTSS.BUSY`.
+- ADC clock from `ADC0_CC_R` (for both modules): PLL VCO / (CLKDIV + 1), ALTCLK (PIOSC 16 MHz → 1 Msps)
+  or MOSC (25 MHz). **PLL handshake (15.3.2.7):** the TM4C129 only takes over the clock setting while
+  the PLL runs. Without it nothing is converted (BUSY stays 1, no result, warning). It works if the PLL
+  is on (e.g. system clock from the PLL) or if `ADC0_CC_R` was written while the PLL was on – the
+  sequence from the lab slides:
+  ```c
+  SYSCTL_PLLFREQ0_R |= SYSCTL_PLLFREQ0_PLLPWR;    // PLL power
+  while (!(SYSCTL_PLLSTAT_R & 0x01));             // until the PLL has locked
+  ADC0_CC_R |= ADC_CC_CS_PIOSC;                   // PIOSC for the ADC sampling clock
+  SYSCTL_PLLFREQ0_R &= ~SYSCTL_PLLFREQ0_PLLPWR;   // PLL power off
+  ```
+- Conversion: single-ended `code = 4096 · V / VREFP` (0…0xFFF), differential (pairs 0–9)
+  `0x800 + 2048 · (V(2i) − V(2i+1)) / VREFP`, temperature sensor `VTSENS = 2.7 − (T + 55) / 75`
+  (25 °C → 2027). `VREFP` = VDDA 3.3 V or VREFA+ (`ADCCTL.VREF`, for both modules). Hardware averaging
+  `ADCSAC` (2…64×).
+- Inputs: the voltage at the pin – in the web console a slider per potentiometer (experiment element
+  `analog`, e.g. experiment `example4`), in the monitor `sysbus.adc0 SetVoltage <AIN> <volts>`, or
+  `sysbus.gpioE SetAnalogInput 3 1.65`). Converted only with `GPIOAMSEL = 1` (otherwise 0 and a
+  warning); warning with `GPIODEN = 1`. A pin without an analogue source gives its digital level
+  (0 V / 3.3 V), an open pin 0 V (warning). Chip temperature: `sysbus.sysctl ChipTemperature 40`.
+- Interrupts `ADCRIS`/`ADCIM`/`ADCISC`, one IRQ per sequencer (`INT_ADCnSS0…3`); the digital
+  comparator interrupt (`INRDC`) on the line selected with `DCONSSn` (more than one: masked).
+- Eight digital comparators (`ADCDCCTLn`, `ADCDCCMPn`, `ADCDCISC`, `ADCDCRIC`) with low/mid/high band
+  and the modes Always, Once, Hysteresis Always, Hysteresis Once (figures 15-12…15-14).
+- `ADCPP`/`ADCPC`/`ADCCC` with their reset values, clock gating via `RCGCADC`.
+- Strict checks (warnings): configuration written while the sequencer is enabled, equal priorities,
+  reserved values (`TSHn`, `ADCPC`, `ADCSAC = 7`, `EMn`), AIN20+, temperature sensor with `TSH < 0x4`,
+  `ADC1_CC_R` written (has no effect), system clock below the ADC clock.
+
+**Limitations:**
+
+- **No µDMA** (`ADENn`, `DMAMASKn` are stored, `DMAINRn` never becomes 1), no analogue comparator or
+  PWM triggers (`ADCEMUX` 0x1–0x3, 0x6–0x9), `ADCTSSEL` is only stored, the comparator trigger output
+  (`CTE`) has no target.
+- **Ideal converter**: no offset, gain or linearity errors, no noise (optional: `sysbus.adc0 NoiseLsb 2`),
+  no source resistance (`RS` from tables 15-4/15-5). The input voltage is taken at the end of a
+  conversion.
+- Time resolution: Renode advances virtual time in 1 µs steps, so short conversion times are exact only
+  on average (a sequence of 8 × 268 clocks is exact to the clock).
+- Two contradictions in the data sheet: the band limits of `CIC` and `CTC` differ – the model uses
+  low < COMP0 ≤ mid < COMP1 ≤ high for both; `ADCISC.DCINSSn` is listed as RO but described as
+  clearable – the model derives it from `ADCDCISC` (clear the comparator interrupt there).
+
 ## 3. Not modelled peripherals of the TM4C1294NCPDT
 
 These blocks of the chip are **not** in the platform. Accesses to their addresses are logged by Renode
@@ -239,12 +309,12 @@ and read as 0; they never cause a bus fault.
 
 | Peripheral (data sheet chapter) | Comment |
 |---|---|
-| ADC0/ADC1 (15), analogue comparators (23) | planned |
+| analogue comparators (23) | also missing as a trigger for the ADC |
 | SSI0–3 / QSSI (17) | |
 | PWM module M0PWM (20), QEI0 (21) | PWM is possible with the GPTM PWM mode (2.4) |
 | CAN0/1 (22), USB (24), Ethernet MAC + PHY (25) | |
 | EPI (11) | |
-| µDMA (9) | also missing as a trigger for UART/timer/ADC |
+| µDMA (9) | also missing for UART/timer/ADC transfers |
 | Watchdog timers 0/1 (16) | a watchdog reset never happens |
 | Hibernation module and RTC (7) | including VDD3ON, wake pin |
 | Internal memory: flash controller, EEPROM (8) | flash cannot be programmed by firmware |
@@ -285,4 +355,6 @@ in its own platform description ([EXPERIMENTS.md](EXPERIMENTS.md), [LABS.md](LAB
 | Push buttons | bounce | do not bounce |
 | I2C | bus timing, pins, pull-ups | immediate, no pins |
 | Time resolution of interrupts | one clock cycle | one Renode quantum (10 µs in the labs) |
-| ADC, SSI, PWM module, USB, Ethernet, … | available | not available |
+| ADC: PLL handshake for `ADC0_CC_R` | necessary | necessary (otherwise no conversion) |
+| ADC accuracy | offset/gain/INL, noise | ideal converter (optional noise) |
+| SSI, PWM module, USB, Ethernet, … | available | not available |

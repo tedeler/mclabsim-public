@@ -449,6 +449,71 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        // ---- Takt und Trigger für die ADC-Module (sim/models/TivaADC.cs) ---------------------------
+
+        // PLL eingeschaltet (PLLFREQ0.PLLPWR). Der ADC des TM4C129 braucht die PLL, um seinen Takt
+        // (ADCCC) zu übernehmen – siehe TivaADC.cs
+        public bool PllPowered { get { return (pllfreq0 & Pllfreq0Pllpwr) != 0; } }
+
+        // Frequenz des PLL-VCO in Hz (ADCCC.CS = 0: VCO / (CLKDIV + 1)); 0 = PLL aus
+        public double PllVcoFrequency
+        {
+            get
+            {
+                if(!PllPowered) return 0;
+                double fin = SourceFrequency((rsclkcfg >> 24) & 0xF);
+                double m = (pllfreq0 & 0x3FF) + ((pllfreq0 >> 10) & 0x3FF) / 1024.0;
+                double q = ((pllfreq1 >> 8) & 0x1F) + 1;
+                double n = (pllfreq1 & 0x1F) + 1;
+                return fin * m / (q * n);
+            }
+        }
+
+        // Alternativer Takt ALTCLK laut ALTCLKCFG (ADCCC.CS = 1; Reset: PIOSC 16 MHz)
+        public double AltClockFrequency
+        {
+            get
+            {
+                uint v;
+                other.TryGetValue(Altclkcfg, out v);
+                switch(v & 0xF)
+                {
+                    case AltclkRtcosc: return 32768;
+                    case AltclkLfiosc: return 33000;
+                    default: return 16000000;
+                }
+            }
+        }
+
+        public double MoscFrequency { get { return moscFrequency; } }
+
+        // Trigger an die ADC-Module (Datenblatt 15.3.2.4): source = Kodierung in ADCEMUX
+        // (4 = GPIO, 5 = Timer). Timer und GPIO-Ports melden hier, die ADC-Module hören zu – so
+        // müssen sich die Modelle nicht gegenseitig kennen.
+        public event Action<int> AdcTrigger;
+
+        public void RaiseAdcTrigger(int source)
+        {
+            var h = AdcTrigger;
+            if(h != null) h(source);
+        }
+
+        // ADCPSSI.GSYNC (15.6, Register 11): startet die mit SYNCWAIT vorbereiteten Sequenzen aller Module
+        public event Action AdcGlobalSync;
+
+        public void RaiseAdcGlobalSync()
+        {
+            var h = AdcGlobalSync;
+            if(h != null) h();
+        }
+
+        // Für ADC und ADC1 gemeinsame Einstellungen (15.6, ADCCTL: "values set in this register apply
+        // to all ADC modules"; ADCCC: nur der von ADC0 zählt) und der Temperatursensor des Chips
+        public uint AdcSharedCtl { get; set; }
+
+        // Chip-Temperatur in °C für den internen Temperatursensor (Monitor: sysbus.sysctl ChipTemperature 40)
+        public double ChipTemperature { get; set; } = 25.0;
+
         private double SourceFrequency(uint source)
         {
             switch(source)
@@ -543,6 +608,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             dcgc = new uint[RegisterCount];
             other = new Dictionary<long, uint>();
             rsclkcfg = pllfreq0 = pllfreq1 = 0;
+            AdcSharedCtl = 0;
             // Nach dem Reset läuft die CPU ab dem Reset-Handler (kein WFI mehr); der Hook meldet das
             // nicht von selbst
             inWfi = false;
@@ -564,6 +630,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const long Ris = 0x050, Rsclkcfg = 0x0B0, Pllfreq0 = 0x160, Pllfreq1 = 0x164, Pllstat = 0x168;
         private const uint RsclkcfgMemtimu = 0x80000000, RsclkcfgNewfreq = 0x40000000, RsclkcfgUsepll = 0x10000000;
         private const uint PllstatLock = 0x00000001;
+        private const uint Pllfreq0Pllpwr = 0x00800000;
+        private const long Altclkcfg = 0x138;
+        private const uint AltclkRtcosc = 0x3, AltclkLfiosc = 0x4;
         // RIS: PLL eingerastet (PLLLRIS), Hauptoszillator angelaufen (MOSCPUPRIS)
         private const uint RisPlllris = 0x00000040, RisMoscpupris = 0x00000100;
         private const uint risAlways = RisPlllris | RisMoscpupris;

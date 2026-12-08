@@ -142,6 +142,7 @@ function syncIdleExperiment() {
   idle.buttons = p?.buttons || [];
   idle.signals = p?.signals || [];
   idle.sensor = p?.sensor || null;
+  idle.analogs = p?.analogs || []; // the idle machine has adc0 as well (same platform)
   idle.keypad = p?.keypad || null;
   control.ledStates = Object.fromEntries(idle.leds.map((l) => [l.id, false]));
   control._broadcast(control._hello());

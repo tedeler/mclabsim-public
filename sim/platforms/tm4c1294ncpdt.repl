@@ -4,8 +4,8 @@
 // Takt: Reset-Takt PIOSC = 16 MHz.
 // Adressen, Clock-Bits und IRQs wie in common/tm4c1294ncpdt.h; prüfen mit  python3 tools/check_header.py
 // nvic@N: N = IRQ-Nummer = INT_<Name> - 16 (INT_ zählt die Vektortabelle), z. B. Timer0A = 35 - 16 = 19.
-// GPIO P und Q haben einen Interrupt je Pin (INT_GPIOP0..7, INT_GPIOQ0..7); das Portmodell hat nur
-// einen IRQ-Ausgang, deshalb sind sie nicht angeschlossen.
+// GPIO P und Q haben einen Interrupt je Pin (INT_GPIOP0..7 = IRQ 76..83, INT_GPIOQ0..7 = IRQ 84..91,
+// Datenblatt 10.3.2.1): Ausgänge IRQ (Summe bzw. Pin 0) und IRQ1..IRQ7 des Portmodells.
 
 // PerformanceInMips: 11 ~ 16 MHz / 1,5 Takte pro Befehl. Damit dauert z. B. SysCtlDelay(n)
 // im Simulator etwa so lange wie auf dem Board (Zeitverhalten ist nur näherungsweise gleich).
@@ -123,11 +123,27 @@ gpioP: GPIOPort.TivaGPIOPort @ sysbus 0x40065000
     sysCtl: sysctl
     clockBit: 13
     portName: "P"
+    IRQ -> nvic@76
+    IRQ1 -> nvic@77
+    IRQ2 -> nvic@78
+    IRQ3 -> nvic@79
+    IRQ4 -> nvic@80
+    IRQ5 -> nvic@81
+    IRQ6 -> nvic@82
+    IRQ7 -> nvic@83
 
 gpioQ: GPIOPort.TivaGPIOPort @ sysbus 0x40066000
     sysCtl: sysctl
     clockBit: 14
     portName: "Q"
+    IRQ -> nvic@84
+    IRQ1 -> nvic@85
+    IRQ2 -> nvic@86
+    IRQ3 -> nvic@87
+    IRQ4 -> nvic@88
+    IRQ5 -> nvic@89
+    IRQ6 -> nvic@90
+    IRQ7 -> nvic@91
 
 timer0: Timers.TivaTimer @ sysbus 0x40030000
     sysCtl: sysctl

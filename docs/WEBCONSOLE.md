@@ -778,7 +778,7 @@ GPIO read 0.7 ×). A coarser time slice would gain about +25 % there, but would 
   container belongs behind a reverse proxy with login.
 - **Timing:** Renode is not cycle-accurate. The UARTs transmit with
   baud-rate timing (edges correct to 1 ns), I2C without bus delay. The ultrasonic measurement is
-  finished immediately. The RX time-out interrupt (RT) is simplified ("data available"), µDMA is missing.
+  finished immediately. µDMA is missing.
 - **Speed with wait loops on registers:** every register access costs some µs of computing time in
   Renode. A firmware that, for example, polls `UARTFR.TXFF` all the time at 9600 baud therefore runs
   slower than real time (display "Speed", about 0.2×). The simulated time stays exact.

@@ -122,11 +122,11 @@ bit width.
   with a re-implemented CIO protocol), the Docker image (no Docker daemon in the test environment)
   and real hardware.
 - `scanf()` reads nothing in the simulator (CIO read returns end of file).
-- Timer: input edge-count and RTC are not modelled (compare action, PWM, input edge-time on the
-  CCP pins and the match event TnMIE/TnMRIS in one-shot/periodic mode are, see
-  `example05_timer_ccp`). `lab03_nvic_pendel` measures the echo with a GPIO interrupt on both edges
+- Timer: all modes of chapter 13 are modelled except µDMA (compare action, PWM, input edge-time and
+  edge-count on the CCP pins, RTC, wait-for-trigger, snapshot, GPTMSYNC, see `example05_timer_ccp`).
+  `lab03_nvic_pendel` measures the echo with a GPIO interrupt on both edges
   and a free-running timer; edge-time capture on a CCP pin would work as well. If the firmware uses
-  a mode that is not modelled, the Diagnostics panel reports it.
+  something that is not modelled, the Diagnostics panel reports it.
 - Access without clock does not cause a bus fault in the simulator as it does on the board, but it
   is reported.
 - Times are exact to one Renode quantum (10 µs in the lab environments); the oscilloscope records

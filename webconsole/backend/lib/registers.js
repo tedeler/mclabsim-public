@@ -24,7 +24,7 @@ function moduleOf(name) {
   if ((m = /^TIMER(\d)_\w+$/.exec(name))) return `TIMER${m[1]}`;
   if ((m = /^ADC(\d)_\w+$/.exec(name))) return `ADC${m[1]}`;
   if ((m = /^I2C(\d)_(M\w+|PP|PC)$/.exec(name))) return `I2C${m[1]}`;
-  if (/^NVIC_ST_(CTRL|RELOAD)$/.test(name)) return 'SysTick'; // CURRENT nur vom CPU-Thread lesbar
+  if (/^NVIC_ST_(CTRL|RELOAD|CURRENT)$/.test(name)) return 'SysTick'; // Modell in TivaSysCtl.cs (liest COUNT beim Anzeigen nicht weg)
   if (/^NVIC_(EN|DIS|PEND|UNPEND|ACTIVE)\d$|^NVIC_PRI\d+$|^NVIC_(INT_CTRL|VTABLE|APINT|SYS_CTRL|CFG_CTRL|SYS_PRI[123]|SYS_HND_CTRL|FAULT_STAT|HFAULT_STAT|MM_ADDR|FAULT_ADDR)$/.test(name)) {
     return 'NVIC';
   }

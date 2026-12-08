@@ -142,6 +142,9 @@ for e in repl:
         pruefe(bit == int(e['werte'].get('clockBit', -1)),
                f'repl {name}: clockBit {e["werte"].get("clockBit")}, header RCGCGPIO port {port} = bit {bit}')
         pruefe_irq(e, 'IRQ', f'GPIO{port}' if f'GPIO{port}' in INT else f'GPIO{port}0')
+        if f'GPIO{port}1' in INT:                  # Port P/Q: Interrupt je Pin (10.3.2.1)
+            for pin in range(1, 8):
+                pruefe_irq(e, f'IRQ{pin}', f'GPIO{port}{pin}')
     elif typ.endswith('TivaTimer'):
         n = int(re.search(r'(\d+)$', name).group(1))
         gesehen.add(f'TIMER{n}')
@@ -268,7 +271,7 @@ def pruefe_modell(datei, basis_register, offsets, bits, masken=None, sysctl=None
 pruefe_modell('TivaGPIOPort.cs', 'GPIO_PORTA_AHB_DATA_BITS_R',
               {'Data': 'DATA', 'Dir': 'DIR', 'Is': 'IS', 'Ibe': 'IBE', 'Iev': 'IEV', 'Im': 'IM', 'Ris': 'RIS',
                'Mis': 'MIS', 'Icr': 'ICR', 'Afsel': 'AFSEL', 'Pur': 'PUR', 'Pdr': 'PDR', 'Den': 'DEN', 'Pctl': 'PCTL',
-               'Amsel': 'AMSEL', 'Adcctl': 'ADCCTL', 'Pp': 'PP'},
+               'Amsel': 'AMSEL', 'Adcctl': 'ADCCTL', 'Si': 'SI', 'Pp': 'PP'},
               {'AdcTriggerGpio': 'ADC_EMUX_EM0_EXTERNAL'}, sysctl={'RcgcGpio': 'SYSCTL_RCGCGPIO_R'}, praefix='GPIO_PORTA_AHB_')
 pruefe_modell('TivaTimer.cs', 'TIMER0_CFG_R',
               {'Cfg': 'CFG', 'TamR': 'TAMR', 'TbmR': 'TBMR', 'Ctl': 'CTL', 'Sync': 'SYNC', 'Imr': 'IMR',

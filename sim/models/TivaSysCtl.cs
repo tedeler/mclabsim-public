@@ -11,7 +11,11 @@
 //  * Systemtakt aus RSCLKCFG/PLLFREQ0/PLLFREQ1 (Property SystemClockFrequency, z. B. für die
 //    Baudrate der UARTs). PLLSTAT.LOCK und RIS.PLLLRIS/MOSCPUPRIS lesen sich immer als 1, damit
 //    SysCtlClockFreqSet nicht hängen bleibt. Die CPU selbst läuft unverändert weiter (Renode
-//    rechnet Befehle, keine Takte).
+//    rechnet Befehle, keine Takte). Ereignis ClockChanged bei jeder Änderung von Systemtakt oder
+//    ALTCLK (die Timer zählen damit, Datenblatt 13.3.2).
+//  * SysTick-Takt (Datenblatt 3.1.1, STCTRL Register 1): CLK_SRC = 1 Systemtakt, CLK_SRC = 0
+//    PIOSC / 4 = 4 MHz. Renodes NVIC wertet CLK_SRC nicht aus; ein Hook vor jedem Schreiben von
+//    STCTRL (0xE000E010) stellt die SysTick-Frequenz des NVIC ein (auch nach Taktwechseln).
 // Alle anderen Register werden gespeichert und wieder gelesen (ohne Funktion).
 using System;
 using System.Collections.Generic;
@@ -39,6 +43,211 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 var cpu = machine.GetPeripheralsOfType(typeof(ICPU)).Cast<ICPU>().FirstOrDefault();
                 if(cpu != null) HookWfi(cpu);
             };
+            machine.PeripheralsChanged += (m, e) => AttachSystick();
+        }
+
+        // ---- SysTick (Datenblatt 3.1.1, Register 1-3) -------------------------------------------
+        //
+        // Renodes NVIC hat einen eigenen SysTick, der vom TM4C abweicht (CLK_SRC ohne Wirkung und nach
+        // Reset 1, STCURRENT schreiben lädt neu statt zu löschen, STRELOAD = 0 hält nicht an, Lesen ohne
+        // Zeitabgleich). Deshalb übernimmt dieses Modell SysTick: Hooks vor dem Schreiben und nach dem
+        // Lesen von STCTRL/STRELOAD/STCURRENT (0xE000E010..18) – der NVIC bekommt ENABLE/INTEN nie zu
+        // sehen, die Exception 15 setzt das Modell selbst (SetPendingIRQ).
+        //  * Takt: CLK_SRC = 1 Systemtakt, CLK_SRC = 0 PIOSC / 4 (4 MHz); Taktwechsel bei laufendem Zähler
+        //  * zählt STRELOAD .. 0, lädt im nächsten Takt neu (Periode STRELOAD + 1); bei 0: COUNT und, mit
+        //    INTEN, die Exception; COUNT wird beim Lesen von STCTRL gelöscht
+        //  * STCURRENT schreiben: Zähler = 0, COUNT = 0, keine Exception; der nächste Takt lädt STRELOAD
+        //  * STRELOAD = 0: der Zähler bleibt beim nächsten Durchlauf bei 0 stehen
+        //  * ENABLE = 0 hält den Zähler an (Wert bleibt), ENABLE = 1 zählt von dort weiter
+
+        // Frequenz, mit der SysTick gerade zählt (Monitor: sysbus.sysctl SystickFrequency)
+        public double SystickFrequency { get { return (stctrl & StctrlClkSrc) != 0 ? SystemClockFrequency : PioscFrequency / 4; } }
+
+        private void AttachSystick()
+        {
+            if(systick != null) return;
+            IPeripheral p;
+            if(!machine.TryGetByName("sysbus.nvic", out p)) return;
+            var nvic = p as Antmicro.Renode.Peripherals.IRQControllers.NVIC;
+            if(nvic == null) return;
+            try
+            {
+                machine.SystemBus.SetHookBeforePeripheralWrite<uint>(nvic, (value, offset) =>
+                {
+                    switch(offset)
+                    {
+                        case StctrlOffset: StWriteCtrl(value); return value & ~(StctrlEnable | StctrlInten);
+                        case StreloadOffset: StWriteReload(value); return value;
+                        case StcurrentOffset: StWriteCurrent(); return value;
+                        default: return value;
+                    }
+                });
+                machine.SystemBus.SetHookAfterPeripheralRead<uint>(nvic, (value, offset) =>
+                {
+                    switch(offset)
+                    {
+                        case StctrlOffset: return StReadCtrl();
+                        case StreloadOffset: return stReload;
+                        case StcurrentOffset: return StCurrent();
+                        default: return value;
+                    }
+                });
+            }
+            catch(Exception)
+            {
+                return;                              // NVIC noch nicht am Bus: beim nächsten Mal
+            }
+            systick = nvic;
+            stTimer = new Antmicro.Renode.Peripherals.Timers.LimitTimer(machine.ClockSource, 4000000, this, "systick", 1,
+                Antmicro.Renode.Time.Direction.Descending, enabled: false, workMode: Antmicro.Renode.Time.WorkMode.Periodic, eventEnabled: true);
+            stTimer.LimitReached += StOnZero;
+            StReset();
+        }
+
+        private void StReset()
+        {
+            stctrl = 0;
+            stReload = 0;
+            stHeld = 0;
+            stCount = false;
+            stPendingReload = false;
+            if(stTimer != null) stTimer.Enabled = false;
+        }
+
+        private bool StRunning { get { return stTimer != null && stTimer.Enabled; } }
+
+        // Zählerstand (Register 3); stFirst: erster Abschnitt nach dem Start (Länge stFirstLen)
+        private uint StCurrent()
+        {
+            if(!StRunning) return stHeld;
+            SyncCpuTime();
+            ulong v = Math.Max(1UL, stTimer.Value);
+            if(stFirst) return (uint)v;              // erster Abschnitt ab dem gehaltenen Wert: v .. 1
+            return (uint)(v % ((ulong)stReloadEff + 1)); // Periode: STRELOAD+1 -> 0 (lädt), dann R .. 1
+        }
+
+        private uint StReadCtrl()
+        {
+            uint v = (stctrl & (StctrlEnable | StctrlInten | StctrlClkSrc)) | (stCount ? StctrlCount : 0);
+            if(!Peeking) stCount = false;            // COUNT wird beim Lesen gelöscht (Register 1)
+            return v;
+        }
+
+        private void StWriteCtrl(uint value)
+        {
+            bool wasOn = (stctrl & StctrlEnable) != 0;
+            bool clkChanged = ((stctrl ^ value) & StctrlClkSrc) != 0;
+            uint held = StCurrent();
+            stctrl = value & (StctrlEnable | StctrlInten | StctrlClkSrc);
+            bool on = (stctrl & StctrlEnable) != 0;
+            if(!on)
+            {
+                stHeld = held;
+                stTimer.Enabled = false;
+                return;
+            }
+            if(!wasOn) StStart(stHeld);              // weiter ab dem gehaltenen Wert (0: neu laden)
+            else if(clkChanged && StRunning) StStart(held);   // neuer Takt ab jetzt
+        }
+
+        private void StWriteReload(uint value)
+        {
+            stReload = value & 0x00FFFFFF;
+            if(StRunning) stPendingReload = true;      // gilt ab dem nächsten Durchlauf
+            else stReloadEff = stReload;
+            // stand wegen STRELOAD = 0 bei 0: der nächste Takt lädt den neuen Wert
+            if(!StRunning && (stctrl & StctrlEnable) != 0 && stHeld == 0 && stReload != 0) StStart(0);
+        }
+
+        private void StWriteCurrent()
+        {
+            stCount = false;                         // 3.1.1: löscht Zähler und COUNT, keine Exception
+            stHeld = 0;
+            if(StRunning) StStart(0);
+        }
+
+        // Zähler ab 'from' starten: from = 0 -> nächster Takt lädt STRELOAD (STRELOAD + 1 Takte bis 0)
+        private void StStart(uint from)
+        {
+            stTimer.Enabled = false;
+            if(stPendingReload) { stReloadEff = stReload; stPendingReload = false; }
+            if(stReloadEff == 0 && from == 0) { stHeld = 0; return; }   // STRELOAD = 0: steht
+            ulong f = (ulong)Math.Max(1, Math.Round(SystickFrequency));
+            stTimer.Frequency = f;
+            ulong n = (ulong)stReloadEff + 1;
+            stFirstLen = from == 0 ? n : from;
+            stFirst = stFirstLen != n;
+            stTimer.Limit = stFirstLen;
+            stTimer.ResetValue();
+            stTimer.Enabled = true;
+        }
+
+        // Zähler hat 0 erreicht
+        private void StOnZero()
+        {
+            stCount = true;
+            if((stctrl & StctrlInten) != 0) systick.SetPendingIRQ(15);
+            if(stPendingReload) { stReloadEff = stReload; stPendingReload = false; }
+            if(stReloadEff == 0)
+            {
+                stTimer.Enabled = false;             // STRELOAD = 0: bleibt bei 0 stehen
+                stHeld = 0;
+                return;
+            }
+            ulong n = (ulong)stReloadEff + 1;
+            if(stFirst || stTimer.Limit != n)
+            {
+                stFirst = false;
+                stTimer.Limit = n;
+                stTimer.ResetValue();
+            }
+        }
+
+        private void UpdateSystickClock()
+        {
+            if(!StRunning) return;
+            uint held = StCurrent();
+            StStart(held);
+        }
+
+        private void SyncCpuTime()
+        {
+            ICPU cpu;
+            if(machine.SystemBus.TryGetCurrentCPU(out cpu))
+            {
+                var tcpu = cpu as TranslationCPU;
+                if(tcpu != null) tcpu.SyncTime();
+            }
+        }
+
+        // Systemtakt oder ALTCLK geändert: Timer und SysTick stellen sich um
+        public event Action ClockChanged;
+
+        // Kette der Timer-Module (Datenblatt 13.3.4, Wait-for-Trigger): Time-out eines Timers ->
+        // Trigger an (Modul, Hälfte 0 = A / 1 = B) zur virtuellen Zeit at (us)
+        public event Action<int, int, double> TimerTrigger;
+
+        public void RaiseTimerTrigger(int module, int half, double at)
+        {
+            var h = TimerTrigger;
+            if(h != null) h(module, half, at);
+        }
+
+        // GPTMSYNC von Timer 0 (13.3.5): Modul, SYNCTn-Feld (Bit 0 = Timer A, Bit 1 = Timer B)
+        public event Action<int, uint> TimerSync;
+
+        public void RaiseTimerSync(int module, uint bits)
+        {
+            var h = TimerSync;
+            if(h != null) h(module, bits);
+        }
+
+        private void ClockMaybeChanged(double oldSys, double oldAlt)
+        {
+            if(oldSys == SystemClockFrequency && oldAlt == AltClockFrequency) return;
+            UpdateSystickClock();
+            var h = ClockChanged;
+            if(h != null) h();
         }
 
         // Reset-Taster des Boards (RESET, SW5): setzt CPU und alle Peripherie AUF DEM CHIP zurück,
@@ -59,6 +268,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 resetCount++;
                 lastResetNs = machine.LocalTimeSource.ElapsedVirtualTime.Ticks;
                 ResetCpuStats();   // erst hier: auch der Befehlszähler der CPU ist jetzt zurückgesetzt
+                StReset();
+                var h = ClockChanged;
+                if(h != null) h();
                 this.Log(LogLevel.Info, "Reset button: microcontroller restarted");
             }, keep);
         }
@@ -590,6 +802,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             else
             {
+                double oldSys = SystemClockFrequency, oldAlt = AltClockFrequency;
                 switch(offset)
                 {
                     // MEMTIMU und NEWFREQ lösen nur etwas aus und lesen sich als 0
@@ -598,6 +811,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     case Pllfreq1: pllfreq1 = value; break;
                     default: other[offset] = value; break;
                 }
+                ClockMaybeChanged(oldSys, oldAlt);
             }
         }
 
@@ -615,6 +829,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             enteringWfi = false;
             haltOnWake = false;
             ResetCpuStats();
+            StReset();
         }
 
         // Offsets und Feldwerte wie in tm4c1294ncpdt.h (SYSCTL_..._R, SYSCTL_DID0_..., SYSCTL_DID1_...);
@@ -632,6 +847,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const uint PllstatLock = 0x00000001;
         private const uint Pllfreq0Pllpwr = 0x00800000;
         private const long Altclkcfg = 0x138;
+        // SysTick: Offsets im NVIC (NVIC_ST_..._R - 0xE000E000) und Bits von STCTRL (NVIC_ST_CTRL_...)
+        private const long StctrlOffset = 0x010, StreloadOffset = 0x014, StcurrentOffset = 0x018;
+        private const uint StctrlEnable = 0x1, StctrlInten = 0x2, StctrlClkSrc = 0x4, StctrlCount = 0x10000;
+        private const double PioscFrequency = 16000000;
         private const uint AltclkRtcosc = 0x3, AltclkLfiosc = 0x4;
         // RIS: PLL eingerastet (PLLLRIS), Hauptoszillator angelaufen (MOSCPUPRIS)
         private const uint RisPlllris = 0x00000040, RisMoscpupris = 0x00000100;
@@ -647,6 +866,13 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private uint[] dcgc;
         private Dictionary<long, uint> other;
         private uint rsclkcfg, pllfreq0, pllfreq1;
+        // SysTick
+        private uint stctrl;                                 // ENABLE, INTEN, CLK_SRC
+        private uint stReload, stReloadEff, stHeld;          // STRELOAD, wirksamer Wert, Stand im Halt
+        private bool stCount, stPendingReload, stFirst;
+        private ulong stFirstLen;
+        private Antmicro.Renode.Peripherals.IRQControllers.NVIC systick;
+        private Antmicro.Renode.Peripherals.Timers.LimitTimer stTimer;
         private readonly uint moscFrequency;
         // ---- Einzelschritt wie am Debugger ------------------------------------------------------
 

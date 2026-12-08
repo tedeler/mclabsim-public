@@ -4,8 +4,29 @@
 //  * DR (Senden/Empfangen mit Fehlerbits FE/PE/BE/OE), RSR/ECR, FR (Flags), IBRD/FBRD/LCRH
 //    (Baudrate, Format, BRK), CTL (UARTEN/TXE/RXE/HSE/EOT/LBE), CC (Taktquelle), IFLS
 //  * Sende- und Empfangs-FIFO 16 Zeichen (LCRH.FEN=1) bzw. 1 Zeichen (FEN=0), Overrun-Fehler
-//  * Interrupts: RX (Füllstand nach IFLS), RT (vereinfacht: "Daten liegen an"), TX (Füllstand
-//    nach IFLS bzw. Ende der Übertragung mit CTL.EOT), OE, FE, PE, BE -> IRQ zum NVIC
+//  * Interrupts (Datenblatt 16.3.9, Register 11): RX beim Erreichen der Schwelle nach IFLS (Übergang;
+//    RXIC löscht, bis die Schwelle erneut erreicht wird), RT (Empfangs-FIFO nicht leer und 32 Bitzeiten
+//    – mit HSE 64 – kein neues Zeichen; nur sichtbar mit UARTIM.RTIM), TX (Füllstand nach IFLS bzw. Ende
+//    der Übertragung mit CTL.EOT), EOT (EOTRIS: letztes Bit hat den Serialisierer verlassen), OE, FE,
+//    PE, BE, 9BIT, Modem (RI, CTS, DCD, DSR bei jeder Pegeländerung) -> IRQ zum NVIC
+//  * 9-Bit-Modus (16.3.7, UART9BITADDR/UART9BITAMASK): 9. Bit an der Stelle der Parität; Senden mit 9.
+//    Bit = 0, mit Sticky-Parität ungerade (PEN, SPS, EPS = 0) = 1 (Adresse). Empfang ohne Parität:
+//    Adressbyte (9. Bit = 1) mit (Byte & MASK) == (ADDR & MASK) -> 9BITRIS, die folgenden Datenbytes
+//    (9. Bit = 0) kommen in den FIFO; sonst werden sie verworfen. Das Adressbyte selbst kommt nicht in
+//    den FIFO (Datenblatt: "the subsequent data bytes ... are stored in the FIFO").
+//  * Modemsignale (16.3.6, UARTFR, UARTCTL): UART0/1 RTS, CTS, DTR, DSR, DCD, RI; UART2-4 RTS, CTS.
+//    Pins nach Tabelle 16-1 (GPIOPCTL 1 bzw. 2), aktiv LOW. Eingänge -> UARTFR und Modem-Interrupts;
+//    Ausgänge RTS (CTL.RTS bzw. mit RTSEN: aktiv, solange der Empfangs-FIFO unter der Schwelle liegt)
+//    und DTR (CTL.DTR). CTSEN: gesendet wird nur, solange CTS aktiv ist (ein Zeichen, das schon läuft,
+//    wird fertig).
+//  * IrDA SIR (16.3.4, UARTILPR): Senden: jedes 0-Bit als HIGH-Puls von 3/16 Bitzeit (SIRLP: 3 Takte
+//    IrLPBaud16 = Systemtakt / ILPDVSR), Ruhepegel LOW. Empfang: LOW-Pulse (ab einer Periode
+//    IrLPBaud16) werden zu 0-Bits. Loopback (LBE) mit SIREN: der Sendepuls kommt invertiert (wie über
+//    einen IR-Sender/Empfänger) in den SIR-Dekoder. ILPDVSR = 0: keine IrLPBaud16-Pulse, kein Empfang.
+//  * ISO 7816 (16.3.5, CTL.SMART): 8 Datenbits mit der Parität aus LCRH, immer 2 Stoppbits (STP2 ohne
+//    Wirkung), HSE ohne Wirkung auf den Baud-Takt. Nicht modelliert: Bittakt auf UnTx, Halbduplex auf
+//    UnRx und NACK der Karte (Abbruch der Übertragung).
+//  * UARTCC = 0x5: Takt aus ALTCLKCFG (PIOSC, RTCOSC, LFIOSC). UARTPP je UART (Register 17).
 //  * Clock-Gating über RCGCUART (Offset 0x618)
 //  * Peripheral-/PrimeCell-ID-Register wie im Datenblatt
 //
@@ -31,12 +52,12 @@
 //   sysbus.uart3 Pins                     -> "TX=PJ1 RX=PJ0"
 //
 // Strenge Prüfung wie auf dem Board (Warnungen erscheinen in der Web-Konsole unter "Diagnose"):
-//  * Datenblatt 19.3.2: IBRD/FBRD gelten erst nach dem nächsten Schreiben von UARTLCRH;
+//  * Datenblatt 16.3.2: IBRD/FBRD gelten erst nach dem nächsten Schreiben von UARTLCRH;
 //    IBRD = 0 ist ungültig. Änderungen an IBRD/FBRD/LCRH bei UARTEN = 1 werden gemeldet.
 //  * Passt Baudrate (mehr als BaudTolerance daneben) oder Format nicht zur Gegenstelle
 //    (z. B. UartHostTerminal), wird das einmal je Konfiguration gemeldet. Was dabei ankommt,
 //    ergibt sich aus der Abtastung der Flanken (Zeichensalat, Framing-/Paritätsfehler).
-//  * IrDA (SIREN) und Smartcard (SMART) sind nicht modelliert (Warnung); CC muss 0x0 oder 0x5 sein.
+//  * CC muss 0x0 oder 0x5 sein; SIREN ohne ILPDVSR; SMART ohne 8 Datenbits/gerade Parität.
 //
 // Pinpegel: Mit pinPort/txPin/rxPin übernimmt der UART die Pins (Ruhepegel HIGH) und legt die Flanken
 // von TX und RX auch auf die Pads (TivaGPIOPort.AlternateOutput) – der Tastkopf des Oszilloskops
@@ -77,7 +98,7 @@ namespace Antmicro.Renode.Peripherals.UART
             name = "uart" + clockBit;
             txRecorder = new SignalRecorder(name + ".tx", true);
             rxRecorder = new SignalRecorder(name + ".rx", true);
-            decoder = new UartLineDecoder(() => CurrentFormat());
+            decoder = new UartLineDecoder(() => ReceiveFormat());
             IRQ = new GPIO();
             Reset();
             if(txPort != null) txPort.RegisterAlternateOutput(txPin, (int)pinFunction, true);
@@ -149,16 +170,17 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             get
             {
-                // Datenblatt 19.3.2: wirksam sind IBRD/FBRD vom letzten Schreiben von UARTLCRH
+                // Datenblatt 16.3.2: wirksam sind IBRD/FBRD vom letzten Schreiben von UARTLCRH
                 double divisor = latchedIbrd == 0 ? 0 : latchedIbrd + latchedFbrd / 64.0;
                 if(divisor <= 0) return 0;
-                double clkDiv = (ctl & CtlHse) != 0 ? 8 : 16;
+                // HSE hat im Smartcard-Modus keine Wirkung (Register 8)
+                double clkDiv = (ctl & CtlHse) != 0 && (ctl & CtlSmart) == 0 ? 8 : 16;
                 return UartClock / (clkDiv * divisor);
             }
         }
 
-        // Takt des UART: Systemtakt (CC = 0) oder PIOSC 16 MHz (CC = 5)
-        public double UartClock { get { return (cc & 0xF) == CcPiosc ? 16000000.0 : sysCtl.SystemClockFrequency; } }
+        // Takt des UART: Systemtakt (CC = 0) oder ALTCLK laut ALTCLKCFG (CC = 5, Register 18)
+        public double UartClock { get { return (cc & 0xF) == CcPiosc ? sysCtl.AltClockFrequency : sysCtl.SystemClockFrequency; } }
 
         public string FrameFormat { get { return CurrentFormat().Name; } }
 
@@ -175,6 +197,7 @@ namespace Antmicro.Renode.Peripherals.UART
         public uint ReadDoubleWord(long offset)
         {
             if(!ClockOk(offset)) return 0;
+            FindModemPins();
             switch(offset)
             {
                 case Dr: return ReadData();
@@ -184,13 +207,15 @@ namespace Antmicro.Renode.Peripherals.UART
                 case Ibrd: return ibrd;
                 case Fbrd: return fbrd;
                 case Lcrh: return lcrh;
-                case Ctl: return ctl;
+                case Ctl: return ctl & CtlMask;
                 case Ifls: return ifls;
                 case Im: return im;
                 case Ris: return ris;
                 case Mis: return ris & im;
                 case Dmactl: return dmactl;
-                case Pp: return 0x3;          // NB + SC (laut Datenblatt)
+                case Pp: return PpValue;      // Register 17: MSE, MS, NB, SC je nach UART
+                case Bit9Addr: return bit9Addr;
+                case Bit9Amask: return bit9Amask;
                 case Cc: return cc;
                 case 0xFD0: case 0xFD4: case 0xFD8: case 0xFDC: return 0x00; // PeriphID4..7
                 case 0xFE0: return 0x60;      // PeriphID0
@@ -211,6 +236,7 @@ namespace Antmicro.Renode.Peripherals.UART
         public void WriteDoubleWord(long offset, uint value)
         {
             if(!ClockOk(offset)) return;
+            FindModemPins();
             switch(offset)
             {
                 case Dr: WriteData((byte)value); break;
@@ -240,20 +266,19 @@ namespace Antmicro.Renode.Peripherals.UART
                     break;
                 }
                 case Ctl:
-                    ctl = value;
-                    if((value & CtlUarten) != 0 && (value & (CtlSiren | CtlSmart)) != 0)
-                    {
-                        Warn("ctlBits", "UARTCTL: IrDA (SIREN) and smart card (SMART) are not modelled in the simulator.");
-                    }
+                    WriteControl(value);
                     break;
                 case Ifls: ifls = value & 0x3F; break;
                 case Im: im = value & ImMask; break;
                 case Icr: ris &= ~value; break;
+                case Bit9Addr: bit9Addr = value & 0x80FF; break;
+                case Bit9Amask: bit9Amask = value & 0xFF; break;
                 case Dmactl: dmactl = value & 0x7; break;
                 case Cc:
                     cc = value & 0xF;
-                    if(cc != 0 && cc != CcPiosc) Warn("cc", string.Format("UARTCC = 0x{0:X} is reserved (0x0 = system clock, 0x5 = PIOSC/ALTCLK).", cc));
+                    if(cc != 0 && cc != CcPiosc) Warn("cc", string.Format("UARTCC = 0x{0:X} is reserved (0x0 = system clock, 0x5 = ALTCLK).", cc));
                     break;
+                case Pp: break;               // nur lesbar
                 case Fr: case Ris: case Mis: break; // nur lesbar
                 default: other[offset] = value; break;
             }
@@ -263,7 +288,14 @@ namespace Antmicro.Renode.Peripherals.UART
         public override void Reset()
         {
             base.Reset();
-            rsr = ilpr = ibrd = fbrd = lcrh = im = ris = dmactl = cc = 0;
+            rsr = ilpr = ibrd = fbrd = lcrh = im = ris = dmactl = cc = bit9Addr = 0;
+            bit9Amask = 0xFF;                // Register 16: Reset 0xFF
+            nineBitMatch = false;
+            rxAbove = false;
+            lastRxNs = 0;
+            txHold.Clear();
+            sirIn = new SirDecoderState();
+            modemIn = 0;
             ctl = 0x300;   // TXE, RXE
             ifls = 0x12;   // RX und TX: 1/2 voll
             clockWarned = formatWarned = txPinWarned = rxPinWarned = false;
@@ -287,6 +319,7 @@ namespace Antmicro.Renode.Peripherals.UART
             txRecorder.Truncate(now);
             if(line != null) line.LineReset(now);
             if(IRQ != null) IRQ.Unset();
+            UpdateModemOutputs();
         }
 
         // ---- Gegenstelle --------------------------------------------------------------------
@@ -344,6 +377,13 @@ namespace Antmicro.Renode.Peripherals.UART
             }
             rxPinWarned = false;
             if((ctl & CtlLbe) != 0) return;   // Loopback: Empfänger hört nur den eigenen Sender
+            ReceiveEdges(edges);
+        }
+
+        // Flanken am Empfänger: mit SIREN erst durch den SIR-Dekoder (LOW-Pulse -> 0-Bits)
+        private void ReceiveEdges(IList<SignalEdge> edges)
+        {
+            if((ctl & CtlSiren) != 0) edges = SirDecode(edges);
             decoder.AddEdges(edges);
             RunDecoder();
         }
@@ -384,14 +424,14 @@ namespace Antmicro.Renode.Peripherals.UART
                 {
                     this.Log(LogLevel.Warning,
                         "UART{0}: character 0x{1:X2} dropped – baud rate not set: UARTIBRD = 0, or " +
-                        "IBRD/FBRD not taken over by a write to UARTLCRH (data sheet 19.3.2).", clockBit, c);
+                        "IBRD/FBRD not taken over by a write to UARTLCRH (data sheet 16.3.2).", clockBit, c);
                     formatWarned = true;
                 }
                 return;
             }
             if(baudPending)
             {
-                Warn("lcrhMissing", "UARTIBRD/UARTFBRD written, but UARTLCRH not written afterwards: data sheet 19.3.2 – the new baud rate only takes effect after UARTLCRH is written.");
+                Warn("lcrhMissing", "UARTIBRD/UARTFBRD written, but UARTLCRH not written afterwards: data sheet 16.3.2 – the new baud rate only takes effect after UARTLCRH is written.");
             }
             ConfigMatches("sending");
 
@@ -399,6 +439,14 @@ namespace Antmicro.Renode.Peripherals.UART
             {
                 // Während BRK bleibt die Leitung LOW; das Zeichen wartet im FIFO, bis BRK endet
                 pendingDuringBreak.Enqueue(c);
+                txWaiting.Enqueue(double.MaxValue);
+                UpdateTxInterruptAfterWrite();
+                return;
+            }
+            if((ctl & CtlCtsen) != 0 && (txHold.Count > 0 || !CtsAsserted || now < txLineFreeNs))
+            {
+                // CTS-Flusskontrolle (16.3.6.2): ein Zeichen nach dem anderen, nur bei aktivem CTS
+                txHold.Enqueue(c);
                 txWaiting.Enqueue(double.MaxValue);
                 UpdateTxInterruptAfterWrite();
                 return;
@@ -413,8 +461,9 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             var edges = new List<SignalEdge>();
             double end = UartEncoder.Encode(start, c, f, edges);
+            if((ctl & CtlSiren) != 0) edges = SirEncode(start, c, f);
             txLineFreeNs = end;
-            txWaiting.Enqueue(start);
+            EnqueueStart(start);
             txBusy = true;
             DriveTx(edges);
 
@@ -431,8 +480,18 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             if((ctl & CtlLbe) != 0)
             {
-                decoder.AddEdges(edges);
-                RunDecoder();
+                // Loopback; mit SIREN kommt der Sendepuls invertiert an (IR-Sender -> Fototransistor)
+                if((ctl & CtlSiren) != 0)
+                {
+                    var inv = new List<SignalEdge>(edges.Count);
+                    foreach(var e in edges) inv.Add(new SignalEdge(e.Ns, !e.Level));
+                    ReceiveEdges(inv);
+                }
+                else
+                {
+                    decoder.AddEdges(edges);
+                    RunDecoder();
+                }
                 return;
             }
             if(!TxPinOk())
@@ -494,11 +553,13 @@ namespace Antmicro.Renode.Peripherals.UART
         private void OnTxFrameEnd(ulong t, byte data)
         {
             DropStarted(t);
-            if(txWaiting.Count == 0 && t >= (ulong)Math.Floor(txLineFreeNs)) txBusy = false;
-            if((ctl & CtlEot) != 0 && txWaiting.Count == 0 && t >= (ulong)Math.Floor(txLineFreeNs))
+            if(txWaiting.Count == 0 && t >= (ulong)Math.Floor(txLineFreeNs))
             {
-                ris |= IntTx;
+                txBusy = false;
+                ris |= IntEot;                       // EOTRIS: alles hat den Serialisierer verlassen
+                if((ctl & CtlEot) != 0) ris |= IntTx;
             }
+            ReleaseHeld(t);
             UpdateInterrupts();
             if(line == null && (ctl & CtlLbe) == 0 && TxPinOk())
             {
@@ -555,11 +616,43 @@ namespace Antmicro.Renode.Peripherals.UART
                 this.Log(LogLevel.Debug, "UART{0}: receiver off, character 0x{1:X2} dropped", clockBit, value);
                 return;
             }
+            if(NineBit)
+            {
+                // Empfangsformat mit Mark-Parität: "Paritätsfehler" heißt 9. Bit = 0 (Datenbyte)
+                bool address = (errors & UartErrors.Parity) == 0;
+                errors &= ~UartErrors.Parity;
+                if(address)
+                {
+                    uint mask = bit9Amask & 0xFF;
+                    nineBitMatch = ((uint)value & mask) == (bit9Addr & mask);
+                    if(nineBitMatch) ris |= Int9bit;
+                    UpdateInterrupts();
+                    return;                          // das Adressbyte selbst kommt nicht in den FIFO
+                }
+                if(!nineBitMatch) return;            // Daten an eine andere Adresse: verwerfen
+            }
             uint flags = 0;
             if((errors & UartErrors.Framing) != 0) { flags |= DrFe; ris |= IntFe; }
             if((errors & UartErrors.Parity) != 0) { flags |= DrPe; ris |= IntPe; }
             if((errors & UartErrors.Break) != 0) { flags |= DrBe; ris |= IntBe; value = 0; }
             PushRx((uint)value | flags);
+            ScheduleRxTimeout(stopNs);
+        }
+
+        // Empfangs-Timeout (16.3.9): FIFO nicht leer und 32 Bitzeiten (HSE: 64) kein neues Zeichen
+        private void ScheduleRxTimeout(ulong stopNs)
+        {
+            var f = ReceiveFormat();
+            if(!f.Valid) return;
+            lastRxNs = stopNs;
+            ulong at = stopNs + (ulong)Math.Ceiling(((ctl & CtlHse) != 0 ? 64 : 32) * f.BitNs);
+            int e = epoch;
+            clock.At(at, t =>
+            {
+                if(e != epoch || lastRxNs != stopNs || rxFifo.Count == 0) return;
+                if((im & IntRt) != 0) ris |= IntRt;  // Register 11: RTRIS nur mit RTIM sichtbar
+                UpdateInterrupts();
+            }, name + "-rt");
         }
 
         // Zeichen von außen als Byte (z. B. ein direkt verbundenes Renode-Terminal)
@@ -571,6 +664,7 @@ namespace Antmicro.Renode.Peripherals.UART
                 return;
             }
             PushRx(value);
+            ScheduleRxTimeout(clock.NowNs());
         }
 
         private void PushRx(uint entry)
@@ -619,12 +713,287 @@ namespace Antmicro.Renode.Peripherals.UART
             uint entry = rxFifo.Dequeue();
             // RSR zeigt die Fehler des zuletzt gelesenen Zeichens (OE bleibt bis zum Löschen)
             rsr = (rsr & RsrOe) | ((entry >> 8) & 0x7);
+            if(rxFifo.Count == 0) ris &= ~IntRt;     // RT endet, wenn der FIFO leer gelesen ist
             UpdateInterrupts();
             return entry;
         }
 
+        // ---- UARTCTL ------------------------------------------------------------------------
+
+        private void WriteControl(uint value)
+        {
+            uint old = ctl;
+            ctl = value & CtlMask;
+            ulong now = clock.NowNs();
+            if(((old ^ ctl) & CtlSiren) != 0)
+            {
+                // Ruhepegel der Sendeleitung: SIR LOW (kein Licht), sonst HIGH
+                double t = Math.Max((double)now, txLineFreeNs);
+                DriveTx(new List<SignalEdge> { new SignalEdge((ulong)Math.Ceiling(t), (ctl & CtlSiren) == 0) });
+            }
+            if((ctl & CtlUarten) != 0 && (ctl & CtlSiren) != 0 && (ilpr & 0xFF) == 0)
+            {
+                Warn("ilpr0", "SIREN = 1, but UARTILPR.ILPDVSR = 0: register 4 – the divisor must be programmed in normal and low-power mode (1.42 MHz < SysClk / ILPDVSR < 2.12 MHz); without IrLPBaud16 nothing is received.");
+            }
+            if((ctl & CtlUarten) != 0 && (ctl & CtlSmart) != 0 && (lcrh & (LcrhWlenMask | LcrhPen | LcrhEps | LcrhSps)) != (LcrhWlenMask | LcrhPen | LcrhEps))
+            {
+                Warn("smartFmt", "SMART = 1: register 8 – set 8 data bits (WLEN = 0x3) and even parity (PEN = 1, EPS = 1, SPS = 0) in UARTLCRH.");
+            }
+            FindModemPins();
+            if((ctl & CtlCtsen) != 0 && !SignalConnected(SigCts))
+            {
+                Warn("ctsPin", string.Format("CTSEN = 1, but no pin is configured as U{0}CTS (table 16-1): CTS is not asserted, nothing is sent.", clockBit));
+            }
+            if((old & CtlCtsen) != 0 && (ctl & CtlCtsen) == 0) ReleaseHeld(now);
+            UpdateModemOutputs();
+        }
+
+        // ---- Sende-FIFO: zurückgehaltene Zeichen (CTS) ---------------------------------------
+
+        // Startzeit in den Sende-FIFO eintragen – vor den Platzhaltern noch nicht geplanter Zeichen
+        private void EnqueueStart(double start)
+        {
+            var all = txWaiting.ToArray();
+            txWaiting.Clear();
+            bool done = false;
+            foreach(var x in all)
+            {
+                if(!done && x == double.MaxValue) { txWaiting.Enqueue(start); done = true; }
+                txWaiting.Enqueue(x);
+            }
+            if(!done) txWaiting.Enqueue(start);
+        }
+
+        private void RemoveOnePlaceholder()
+        {
+            var all = txWaiting.ToArray();
+            txWaiting.Clear();
+            bool removed = false;
+            foreach(var x in all)
+            {
+                if(!removed && x == double.MaxValue) { removed = true; continue; }
+                txWaiting.Enqueue(x);
+            }
+        }
+
+        // Zurückgehaltene Zeichen senden: mit CTSEN eines, sobald CTS aktiv und die Leitung frei ist;
+        // ohne CTSEN (gerade ausgeschaltet) alle
+        private void ReleaseHeld(double t)
+        {
+            var f = CurrentFormat();
+            while(txHold.Count > 0)
+            {
+                bool cts = (ctl & CtlCtsen) != 0;
+                if(cts && (!CtsAsserted || t < txLineFreeNs)) return;
+                byte c = txHold.Dequeue();
+                RemoveOnePlaceholder();
+                if(f.Valid) SendFrame(c, f, Math.Max(t, txLineFreeNs));
+                if(cts) return;
+            }
+        }
+
+        // ---- Modemsignale (16.3.6, Tabelle 16-1) ---------------------------------------------
+
+        private const int SigCts = 0, SigDsr = 1, SigDcd = 2, SigRi = 3, SigRts = 4, SigDtr = 5;
+
+        // je UART und Signal (CTS, DSR, DCD, RI, RTS, DTR): Pins "PH1:1" (Port, Pin, GPIOPCTL)
+        private static readonly string[][][] ModemPinTable =
+        {
+            new[] { new[] { "PH1:1", "PM4:1", "PB4:1" }, new[] { "PH3:1", "PM6:1", "PP4:2" }, new[] { "PH2:1", "PM5:1", "PP3:2" },
+                    new[] { "PK7:1", "PM7:1" }, new[] { "PH0:1", "PB5:1" }, new[] { "PP2:1" } },                                   // UART0
+            new[] { new[] { "PP3:1", "PN1:1" }, new[] { "PE1:1", "PN3:1" }, new[] { "PE2:1", "PN2:1" },
+                    new[] { "PN5:1", "PE4:1" }, new[] { "PE0:1", "PN0:1" }, new[] { "PE3:1", "PN4:1" } },                          // UART1
+            new[] { new[] { "PN3:2", "PD7:1" }, new string[0], new string[0], new string[0], new[] { "PN2:2", "PD6:1" }, new string[0] }, // UART2
+            new[] { new[] { "PP5:1", "PN5:2" }, new string[0], new string[0], new string[0], new[] { "PP4:1", "PN4:2" }, new string[0] }, // UART3
+            new[] { new[] { "PK3:1" }, new string[0], new string[0], new string[0], new[] { "PK2:1" }, new string[0] },                  // UART4
+        };
+
+        private class ModemPin
+        {
+            public TivaGPIOPort Port;
+            public int Pin;
+            public int Function;
+        }
+
+        // Pins suchen und anmelden (beim ersten Registerzugriff: die GPIO-Ports existieren dann)
+        private void FindModemPins()
+        {
+            if(modemPins != null) return;
+            IPeripheral probe;
+            if(!ownMachine.TryGetByName("sysbus.gpioA", out probe)) return;
+            modemPins = new List<ModemPin>[6];
+            for(int sgn = 0; sgn < 6; sgn++) modemPins[sgn] = new List<ModemPin>();
+            if(clockBit >= ModemPinTable.Length) return;
+            var ports = new HashSet<TivaGPIOPort>();
+            for(int sgn = 0; sgn < 6; sgn++)
+            {
+                foreach(var entry in ModemPinTable[clockBit][sgn])
+                {
+                    IPeripheral p;
+                    if(!ownMachine.TryGetByName("sysbus.gpio" + entry[1], out p) || !(p is TivaGPIOPort)) continue;
+                    var port = (TivaGPIOPort)p;
+                    modemPins[sgn].Add(new ModemPin { Port = port, Pin = entry[2] - '0', Function = entry[4] - '0' });
+                    if(sgn < SigRts) ports.Add(port);
+                }
+            }
+            foreach(var port in ports) port.LevelChanged += (pin, level) => RefreshModemInputs(true);
+            RefreshModemInputs(false);
+            UpdateModemOutputs();
+        }
+
+        private bool SignalConnected(int sgn)
+        {
+            if(modemPins == null) return false;
+            foreach(var m in modemPins[sgn]) if(m.Port.IsPinFunction(m.Pin, (uint)m.Function)) return true;
+            return false;
+        }
+
+        // Eingang aktiv = LOW am ersten so eingestellten Pin; ohne Pin nicht aktiv
+        private bool InputAsserted(int sgn)
+        {
+            if(modemPins == null) return false;
+            foreach(var m in modemPins[sgn])
+            {
+                if(m.Port.IsPinFunction(m.Pin, (uint)m.Function)) return !m.Port.InputLevel(m.Pin);
+            }
+            return false;
+        }
+
+        // Eingänge neu lesen; mit interrupts setzt jede Änderung das Modem-Interrupt-Bit (Register 11)
+        private void RefreshModemInputs(bool interrupts)
+        {
+            if(modemPins == null) return;
+            uint state = 0;
+            if(InputAsserted(SigCts)) state |= 1u << SigCts;
+            if(InputAsserted(SigDsr)) state |= 1u << SigDsr;
+            if(InputAsserted(SigDcd)) state |= 1u << SigDcd;
+            if(InputAsserted(SigRi)) state |= 1u << SigRi;
+            uint changed = state ^ modemIn;
+            modemIn = state;
+            if(changed == 0) return;
+            if(interrupts)
+            {
+                if((changed & (1u << SigCts)) != 0) ris |= IntCts;
+                if((changed & (1u << SigDsr)) != 0) ris |= IntDsr;
+                if((changed & (1u << SigDcd)) != 0) ris |= IntDcd;
+                if((changed & (1u << SigRi)) != 0) ris |= IntRi;
+            }
+            if((changed & (1u << SigCts)) != 0 && CtsAsserted) ReleaseHeld(clock.NowNs());
+            if(IRQ != null) IRQ.Set((ris & im) != 0);
+        }
+
+        private bool CtsAsserted { get { return (modemIn & (1u << SigCts)) != 0; } }
+
+        private uint ModemFlags()
+        {
+            if(modemPins == null) return 0;
+            RefreshModemInputs(true);
+            uint fr = 0;
+            if((modemIn & (1u << SigCts)) != 0) fr |= FrCts;
+            if((modemIn & (1u << SigDsr)) != 0) fr |= FrDsr;
+            if((modemIn & (1u << SigDcd)) != 0) fr |= FrDcd;
+            if((modemIn & (1u << SigRi)) != 0) fr |= FrRi;
+            return fr;
+        }
+
+        // RTS: mit RTSEN aktiv, solange der Empfangs-FIFO unter der Schwelle liegt (16.3.6.2), sonst
+        // CTL.RTS; DTR: CTL.DTR. Aktiv = LOW am Pin.
+        private void UpdateModemOutputs()
+        {
+            if(modemPins == null) return;
+            bool rts = (ctl & CtlRtsen) != 0 ? rxFifo.Count < RxThreshold : (ctl & CtlRts) != 0;
+            bool dtr = (ctl & CtlDtr) != 0;
+            foreach(var m in modemPins[SigRts]) m.Port.SetAlternateDrive(m.Pin, m.Function, true, !rts);
+            foreach(var m in modemPins[SigDtr]) m.Port.SetAlternateDrive(m.Pin, m.Function, true, !dtr);
+        }
+
+        // ---- IrDA SIR (16.3.4) -----------------------------------------------------------------
+
+        // IrLPBaud16 = Systemtakt / ILPDVSR (Register 4); 0 = keine Pulse
+        private double IrLpBaud16 { get { return (ilpr & 0xFF) == 0 ? 0 : sysCtl.SystemClockFrequency / (ilpr & 0xFF); } }
+
+        // Frame als SIR: jedes 0-Bit ein HIGH-Puls am Bitanfang (3/16 Bit bzw. SIRLP 3 Takte IrLPBaud16)
+        private List<SignalEdge> SirEncode(double start, int value, UartFrameFormat f)
+        {
+            var bits = new List<bool> { false };
+            for(int i = 0; i < f.DataBits; i++) bits.Add(((value >> i) & 1) != 0);
+            if(f.Parity != UartParity.None) bits.Add(f.ParityBit(value));
+            var edges = new List<SignalEdge>();
+            double bit = f.BitNs;
+            double width;
+            if((ctl & CtlSirlp) != 0)
+            {
+                double lp = IrLpBaud16;
+                if(lp <= 0) return edges;            // ILPDVSR = 0: keine Pulse (Register 4)
+                width = 3e9 / lp;
+            }
+            else
+            {
+                width = bit * 3 / 16;
+            }
+            for(int k = 0; k < bits.Count; k++)
+            {
+                if(bits[k]) continue;
+                double t = start + k * bit;
+                edges.Add(new SignalEdge((ulong)Math.Floor(t), true));
+                edges.Add(new SignalEdge((ulong)Math.Floor(t + width), false));
+            }
+            return edges;
+        }
+
+        private class SirDecoderState
+        {
+            public bool InLevel = true;              // Empfänger: Ruhe HIGH, Licht zieht LOW
+            public ulong PulseStart;
+            public bool OutLow;
+            public double LowUntil;
+        }
+
+        // LOW-Pulse ab einer Periode IrLPBaud16 -> 0-Bit (NRZ LOW für eine Bitzeit ab Pulsbeginn)
+        private IList<SignalEdge> SirDecode(IList<SignalEdge> edges)
+        {
+            var output = new List<SignalEdge>();
+            var st = sirIn;
+            double lp = IrLpBaud16;
+            var f = ReceiveFormat();
+            foreach(var e in edges)
+            {
+                if(!e.Level && st.InLevel)
+                {
+                    st.InLevel = false;
+                    st.PulseStart = e.Ns;
+                    continue;
+                }
+                if(!e.Level || st.InLevel) continue;
+                st.InLevel = true;
+                if(lp <= 0 || !f.Valid) continue;    // ohne IrLPBaud16 kein gültiger Puls
+                if(e.Ns - st.PulseStart < 1e9 / lp) continue;   // kürzer als eine Periode: verworfen
+                if(st.OutLow && st.LowUntil < st.PulseStart)
+                {
+                    output.Add(new SignalEdge((ulong)Math.Floor(st.LowUntil), true));
+                    st.OutLow = false;
+                }
+                if(!st.OutLow)
+                {
+                    output.Add(new SignalEdge(st.PulseStart, false));
+                    st.OutLow = true;
+                }
+                st.LowUntil = st.PulseStart + f.BitNs;
+            }
+            if(st.OutLow)
+            {
+                output.Add(new SignalEdge((ulong)Math.Floor(st.LowUntil), true));
+                st.OutLow = false;
+            }
+            return output;
+        }
+
         // ---- Hilfen -------------------------------------------------------------------------
 
+        // Register 17: MSE/MS nur bei UART0/1 (voll) bzw. UART2-4 (RTS/CTS); NB und SC bei allen
+        private uint PpValue { get { return clockBit <= 1 ? 0xFu : clockBit <= 4 ? 0x7u : 0x3u; } }
+
+        // Sendeformat
         private UartFrameFormat CurrentFormat()
         {
             int dataBits = 5 + (int)((lcrh >> 5) & 3);
@@ -633,8 +1002,26 @@ namespace Antmicro.Renode.Peripherals.UART
             else if((lcrh & LcrhSps) != 0) parity = (lcrh & LcrhEps) != 0 ? UartParity.Space : UartParity.Mark;
             else parity = (lcrh & LcrhEps) != 0 ? UartParity.Even : UartParity.Odd;
             int stop = (lcrh & LcrhStp2) != 0 ? 2 : 1;
+            if(NineBit)
+            {
+                // 16.3.7: 8 Daten + 9. Bit; 0 (Daten), mit Sticky-Parität ungerade 1 (Adresse)
+                dataBits = 8;
+                bool addr = (lcrh & (LcrhPen | LcrhSps | LcrhEps)) == (LcrhPen | LcrhSps);
+                parity = addr ? UartParity.Mark : UartParity.Space;
+            }
+            if((ctl & CtlSmart) != 0) stop = 2;      // 16.3.5: immer 2 Stoppbits, STP2 ohne Wirkung
             return new UartFrameFormat(LineBaudRate, dataBits, parity, stop);
         }
+
+        // Empfangsformat: im 9-Bit-Modus 8 Daten + 9. Bit (als Mark-Parität ausgewertet, siehe OnRxFrame)
+        private UartFrameFormat ReceiveFormat()
+        {
+            var f = CurrentFormat();
+            if(NineBit) return new UartFrameFormat(f.Baud, 8, UartParity.Mark, f.StopBits);
+            return f;
+        }
+
+        private bool NineBit { get { return (bit9Addr & Bit9En) != 0; } }
 
         private static string BaudText(UartFrameFormat f)
         {
@@ -680,7 +1067,7 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             if((ctl & CtlUarten) != 0)
             {
-                Warn("en" + reg, reg + " changed while the UART is enabled (UARTEN = 1). Data sheet 19.4: disable the UART first.");
+                Warn("en" + reg, reg + " changed while the UART is enabled (UARTEN = 1). Data sheet 16.4: disable the UART first.");
             }
         }
 
@@ -754,14 +1141,19 @@ namespace Antmicro.Renode.Peripherals.UART
             int count = rxFifo.Count;
             if(count == 0) fr |= FrRxfe;
             if(count >= FifoDepth) fr |= FrRxff;
-            return fr;
+            return fr | ModemFlags();
         }
 
         private void UpdateInterrupts()
         {
+            // RX (16.3.9): gesetzt beim Erreichen der Schwelle, gelöscht unter der Schwelle oder per RXIC
             int count = rxFifo.Count;
-            if(count >= RxThreshold) ris |= IntRx; else ris &= ~IntRx;
-            if(count > 0) ris |= IntRt; else ris &= ~IntRt;
+            bool above = count >= RxThreshold;
+            if(above && !rxAbove) ris |= IntRx;
+            if(!above) ris &= ~IntRx;
+            rxAbove = above;
+            if(count == 0) ris &= ~IntRt;
+            UpdateModemOutputs();
             IRQ.Set((ris & im) != 0);
         }
 
@@ -789,7 +1181,14 @@ namespace Antmicro.Renode.Peripherals.UART
         private const long RcgcUart = 0x618;
         private const long Dr = 0x000, Rsr = 0x004, Fr = 0x018, Ilpr = 0x020, Ibrd = 0x024, Fbrd = 0x028,
                            Lcrh = 0x02C, Ctl = 0x030, Ifls = 0x034, Im = 0x038, Ris = 0x03C, Mis = 0x040,
-                           Icr = 0x044, Dmactl = 0x048, Pp = 0xFC0, Cc = 0xFC8;
+                           Icr = 0x044, Dmactl = 0x048, Bit9Addr = 0x0A4, Bit9Amask = 0x0A8, Pp = 0xFC0, Cc = 0xFC8;
+        private const uint Bit9En = 1u << 15;                 // UART_9BITADDR_9BITEN
+        private const uint FrCts = 1u << 0, FrDsr = 1u << 1, FrDcd = 1u << 2, FrRi = 1u << 8;
+        private const uint LcrhWlenMask = 3u << 5;
+        private const uint CtlSirlp = 1u << 2, CtlDtr = 1u << 10, CtlRts = 1u << 11, CtlRtsen = 1u << 14, CtlCtsen = 1u << 15;
+        private const uint CtlMask = 0xCFBF;                  // alle Bits von UARTCTL außer reserviert
+        private const uint IntRi = 1u << 0, IntCts = 1u << 1, IntDcd = 1u << 2, IntDsr = 1u << 3,
+                           IntEot = 1u << 11, Int9bit = 1u << 12;
 
         private const uint FrBusy = 1u << 3, FrRxfe = 1u << 4, FrTxff = 1u << 5, FrRxff = 1u << 6, FrTxfe = 1u << 7;
         private const uint LcrhBrk = 1u << 0, LcrhPen = 1u << 1, LcrhEps = 1u << 2, LcrhStp2 = 1u << 3,
@@ -832,5 +1231,13 @@ namespace Antmicro.Renode.Peripherals.UART
         private bool baudPending;
         private HashSet<string> warned;
         private string lastConfigWarning;
+        private uint bit9Addr, bit9Amask;
+        private bool nineBitMatch;                // 9-Bit: letzte Adresse passte
+        private bool rxAbove;                     // Empfangs-FIFO auf/über der Schwelle (RX-Übergang)
+        private ulong lastRxNs;                   // Ende des zuletzt empfangenen Zeichens (RT)
+        private readonly Queue<byte> txHold = new Queue<byte>();   // CTS: noch nicht gesendete Zeichen
+        private List<ModemPin>[] modemPins;
+        private uint modemIn;                     // aktive Modemeingänge (Bit = SigCts ...)
+        private SirDecoderState sirIn = new SirDecoderState();
     }
 }

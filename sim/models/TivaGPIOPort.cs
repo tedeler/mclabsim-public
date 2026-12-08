@@ -21,6 +21,11 @@
 //  * GPIOADCCTL (10.3.2.2): ein Interrupt-Ereignis eines Pins mit GPIOIM = 1 und ADCEN = 1 schickt
 //    einen Trigger-Puls an die ADC-Module (ADCEMUX = 0x4). Ist GPIOADCCTL von Port B 0, triggert PB4
 //    trotzdem (Legacy-Modus laut Datenblatt).
+//  * Interrupts je Pin bei Port P und Q (10.3.2.1, Tabelle 2-9, GPIOSI Register 25): Ausgang IRQ ist
+//    INT_GPIOP0/Q0, IRQ1..IRQ7 sind INT_GPIOP1..7/Q1..7. GPIOSI.SUM = 1: jeder Pin auf seinem eigenen
+//    Vektor. SUM = 0 (Reset): IRQ ist der Summeninterrupt (ODER aller Pins, "legacy aggregated");
+//    IRQ1..7 melden weiter ihren Pin – das Datenblatt verlangt, sie dann im NVIC (DISn) zu sperren.
+//    Alle anderen Ports haben nur IRQ (ODER aller Pins); GPIOSI gibt es dort nicht (liest 0).
 // Alle anderen Register (Treiberstärke, ODR, PCTL, ...) werden nur gespeichert.
 //
 // Strenge Prüfung (Warnungen erscheinen in der Web-Konsole unter "Diagnose"), je Pin einmal:
@@ -67,13 +72,25 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             // Commit-geschützte Pins (Tabelle 10-11): PC[3:0] JTAG/SWD, PD7 und PE7 (NMI)
             protectedPins = portName == "C" ? 0x0Fu : (portName == "D" || portName == "E") ? 0x80u : 0u;
             IRQ = new GPIO();
+            perPin = portName == "P" || portName == "Q";
+            IRQ1 = new GPIO(); IRQ2 = new GPIO(); IRQ3 = new GPIO(); IRQ4 = new GPIO();
+            IRQ5 = new GPIO(); IRQ6 = new GPIO(); IRQ7 = new GPIO();
+            pinIrq = new[] { IRQ, IRQ1, IRQ2, IRQ3, IRQ4, IRQ5, IRQ6, IRQ7 };
             Reset();
         }
 
         public long Size { get { return 0x1000; } }
 
-        // Interrupt-Ausgang zum NVIC
+        // Interrupt-Ausgang zum NVIC (Port P/Q: INT_GPIOx0 = Summe oder Pin 0)
         public GPIO IRQ { get; private set; }
+        // Nur Port P/Q: Interrupt je Pin (INT_GPIOx1..7); bei anderen Ports unbenutzt
+        public GPIO IRQ1 { get; private set; }
+        public GPIO IRQ2 { get; private set; }
+        public GPIO IRQ3 { get; private set; }
+        public GPIO IRQ4 { get; private set; }
+        public GPIO IRQ5 { get; private set; }
+        public GPIO IRQ6 { get; private set; }
+        public GPIO IRQ7 { get; private set; }
 
         // true, wenn der Pin einer Peripherie-Funktion zugeordnet ist: AFSEL=1, DEN=1 und im
         // GPIOPCTL-Feld des Pins steht 'function' (z. B. PA1: 1 = U0TX)
@@ -87,6 +104,13 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
 
         // Pegeländerung am Eingangsempfänger eines Pins (Pin, neuer Pegel), z. B. für Timer-Capture
         public event Action<int, bool> LevelChanged;
+
+        // Pegel, den der Eingangsempfänger des Pins sieht (z. B. UART-Modemeingänge CTS/DSR/DCD/RI)
+        public bool InputLevel(int pin)
+        {
+            if(pin < 0 || pin > 7) return false;
+            return ((ReceiverLevels() >> pin) & 1) != 0;
+        }
 
         public string PortName { get { return portName; } }
 
@@ -320,6 +344,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
                 case Lock: return locked ? 1u : 0u;
                 case Cr: return cr;
                 case Pp: return 0x1;
+                case Si: return perPin ? si : 0;
                 default:
                     uint value;
                     other.TryGetValue(offset, out value);
@@ -373,6 +398,10 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
                         cr = value & 0xFF;
                     }
                     break;
+                case Si:
+                    if(perPin) si = value & 1;
+                    else Warn("si", "GPIOSI (offset 0x538) only exists on ports P and Q (data sheet register 25): ignored.");
+                    break;
                 case Ris: case Mis: case Pp:
                     Warn("ro" + offset, string.Format("Write to offset 0x{0:X3}: the register is read-only (ignored).", offset));
                     break;
@@ -387,7 +416,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         public override void Reset()
         {
             base.Reset();
-            dataLatch = dir = isLevel = ibe = iev = im = ris = afsel = pur = pdr = den = 0;
+            dataLatch = dir = isLevel = ibe = iev = im = ris = afsel = pur = pdr = den = si = 0;
             // Tabelle 10-11: PC[3:0] sind nach Reset JTAG/SWD (AFSEL = DEN = PUR = 1, PCTL = 0x1)
             other = new Dictionary<long, uint>();
             if(portName == "C")
@@ -402,7 +431,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             drivenLevels = 0;
             clockWarned = false;
             warned = new HashSet<string>();
-            if(IRQ != null) IRQ.Unset();
+            if(pinIrq != null) foreach(var g in pinIrq) g.Unset();
             UpdatePads();
         }
 
@@ -615,7 +644,15 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             // Pegel-Interrupt: nur EIN Puls beim Einsetzen (10.3.2.2: "the ADC sample sequence will run
             // only one time ... if the level remains the same")
             if((levelEvents & ~oldLevelEvents & im & AdcEnabledPins()) != 0) sysCtl.RaiseAdcTrigger(AdcTriggerGpio);
-            IRQ.Set((ris & im) != 0);
+            uint mis = ris & im;
+            if(!perPin)
+            {
+                IRQ.Set(mis != 0);
+                return;
+            }
+            // Port P/Q: SUM = 1 -> Pin 0 auf IRQ; SUM = 0 -> IRQ = ODER aller Pins (Summeninterrupt)
+            IRQ.Set((si & 1) != 0 ? (mis & 1) != 0 : mis != 0);
+            for(int i = 1; i < 8; i++) pinIrq[i].Set((mis & (1u << i)) != 0);
         }
 
         // Pins, die den ADC triggern dürfen (GPIOADCCTL; Port B ohne Einstellung: PB4, Legacy-Modus)
@@ -665,7 +702,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         private const long RcgcGpio = 0x608;
         private const long Dir = 0x400, Is = 0x404, Ibe = 0x408, Iev = 0x40C, Im = 0x410, Ris = 0x414,
                            Mis = 0x418, Icr = 0x41C, Afsel = 0x420, Pur = 0x510, Pdr = 0x514,
-                           Den = 0x51C, Lock = 0x520, Cr = 0x524, Amsel = 0x528, Pctl = 0x52C, Adcctl = 0x530, Pp = 0xFC0;
+                           Den = 0x51C, Lock = 0x520, Cr = 0x524, Amsel = 0x528, Pctl = 0x52C, Adcctl = 0x530, Si = 0x538, Pp = 0xFC0;
         private const uint LockKey = 0x4C4F434B;
         private const int AdcTriggerGpio = 0x4;          // ADCEMUX: External (GPIO Pins)
         private const double Vdd = 3.3;
@@ -674,7 +711,9 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         private readonly int clockBit;
         private readonly string portName;
         private readonly uint protectedPins;
-        private uint dataLatch, dir, isLevel, ibe, iev, im, ris, afsel, pur, pdr, den, cr;
+        private uint dataLatch, dir, isLevel, ibe, iev, im, ris, afsel, pur, pdr, den, cr, si;
+        private readonly bool perPin;              // Port P/Q: Interrupt je Pin (GPIOSI)
+        private readonly GPIO[] pinIrq;
         private uint extPu, extPd; // Pull-Widerstände auf der Platine (kein Reset)
         private bool locked;
         private uint inputDriven, inputValue, drivenLevels;

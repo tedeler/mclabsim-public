@@ -34,7 +34,7 @@ until it is ready), on Linux Docker Engine with the Compose plugin.
 ```bash
 git clone https://github.com/tedeler/mclabsim-public.git renode4mc-haw
 cd renode4mc-haw
-git checkout v0.08
+git checkout v0.09
 ```
 
 The message about a "detached HEAD" after `git checkout` is normal.
@@ -126,16 +126,16 @@ Web console (only Docker needed, Renode is inside the container):
 | Component | Status |
 |---|---|
 | Cortex-M4F, NVIC, 1 MB flash, 256 KB SRAM, bit-banding | ✔ |
-| SYSCTL: clock gating (`RCGC*`/`PR*`), warning if the clock is missing | ✔ (the system clock is computed from RSCLKCFG/PLLFREQ, e.g. for the UART baud rate; the PLL locks immediately; the CPU itself counts instructions, not clock cycles. 16 MHz after reset) |
-| GPIO A–Q: outputs, inputs, pull-up/-down, interrupts, DEN as in the data sheet, lock/commit, warnings on misconfiguration | ✔ |
-| Timer 0–7 (GPTM): periodic/one-shot, 32/16 bit, counting up/down, prescaler, TnR/TnV, interrupt, warnings; compare action (TCACT), PWM and input edge-time on the CCP pins | ✔ (timers 6/7 at 0x400E0000/0x400E1000; match event TnMIE/TnMRIS in one-shot/periodic; no edge-count/RTC) |
-| UART 0–7: transmit/receive as signal edges with correct baud-rate timing, FIFOs, error bits, interrupts; IBRD/FBRD only take effect with LCRH, warning on wrong baud rate/format | ✔ (no µDMA; UART0 with pin check and PC terminal) |
+| SYSCTL: clock gating (`RCGC*`/`PR*`), warning if the clock is missing | ✔ (the system clock is computed from RSCLKCFG/PLLFREQ, ALTCLK from ALTCLKCFG; UART, timers and SysTick follow it; the PLL locks immediately; the CPU itself counts instructions, not clock cycles. 16 MHz after reset) |
+| GPIO A–Q: outputs, inputs, pull-up/-down, interrupts, DEN as in the data sheet, lock/commit, warnings on misconfiguration | ✔ (ports P/Q with one interrupt per pin and GPIOSI) |
+| Timer 0–7 (GPTM): periodic/one-shot, 32/16 bit, counting up/down, prescaler, TnR/TnV, interrupt, warnings; compare action (TCACT), PWM, input edge-time and edge-count on the CCP pins, RTC, wait-for-trigger, snapshot, GPTMSYNC | ✔ (timers 6/7 at 0x400E0000/0x400E1000; clock = system clock or ALTCLK; no µDMA) |
+| UART 0–7: transmit/receive as signal edges with correct baud-rate timing, FIFOs, error bits, interrupts (incl. RX time-out after 32 bit periods); IBRD/FBRD only take effect with LCRH, warning on wrong baud rate/format; 9-bit mode, modem signals with RTS/CTS flow control, IrDA SIR | ✔ (no µDMA; ISO 7816 only the frame format; UART0 with pin check and PC terminal) |
 | hex keypad 4×4, BCD display, HC-SR04, LED pendulum (HAW), printf → CCS console | ✔ (lab environments, [docs/LABS.md](docs/LABS.md)) |
 | I2C 0–9 as master; devices SSD1306 OLED, MaxBotix MB1242 | ✔ (element types `oled`, `mb1242` in experiment files; MB1242 in Example 2) |
 | keypad 4×3 with matrix wiring, key input in the browser | ✔ (web console) |
 | pendulum display (8 LEDs, 10 Hz, sync signal), afterglow image in the browser | ✔ (Example 2 of the web console) |
 | ADC0/1: 4 sample sequencers, FIFOs, triggers (processor, timer, GPIO, continuous), priorities, averaging, digital comparators, interrupts; inputs as pin voltages | ✔ (PLL handshake for `ADC0_CC_R` as on the chip; no µDMA) |
-| SysTick test | planned |
+| SysTick (Renode NVIC, registers modelled in `TivaSysCtl.cs`): CLK_SRC system clock / PIOSC÷4, COUNT, STCURRENT, STRELOAD = 0 | ✔ |
 
 Details per peripheral and the differences from the real chip: [docs/SUPPORTED_HARDWARE.md](docs/SUPPORTED_HARDWARE.md).
 

@@ -1354,7 +1354,7 @@ namespace Antmicro.Renode.Peripherals.Timers
 
         private bool ClockOk()
         {
-            if(sysCtl.IsClockEnabled(RcgcTimer, clockBit))
+            if(sysCtl.IsPeripheralReady(RcgcTimer, clockBit))
             {
                 clockWarned = false;
                 return true;
@@ -1362,9 +1362,18 @@ namespace Antmicro.Renode.Peripherals.Timers
             if(TivaSysCtl.PeekClockOff()) return false;
             if(!clockWarned)
             {
-                this.Log(LogLevel.Warning,
-                    "Timer: access without clock! RCGCTIMER bit {0} must be set (SysCtlPeripheralEnable). " +
-                    "On real hardware this causes a fault.", clockBit);
+                if(sysCtl.IsClockEnabled(RcgcTimer, clockBit))
+                {
+                    this.Log(LogLevel.Warning,
+                        "Timer: access before the module is ready! After setting RCGCTIMER bit {0}, wait until PRTIMER bit {0} is 1 " +
+                        "(while(!(SYSCTL_PRTIMER_R & ...))). On real hardware this causes a fault.", clockBit);
+                }
+                else
+                {
+                    this.Log(LogLevel.Warning,
+                        "Timer: access without clock! RCGCTIMER bit {0} must be set (SysCtlPeripheralEnable). " +
+                        "On real hardware this causes a fault.", clockBit);
+                }
                 clockWarned = true;
             }
             return false;

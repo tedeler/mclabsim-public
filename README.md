@@ -34,7 +34,7 @@ until it is ready), on Linux Docker Engine with the Compose plugin.
 ```bash
 git clone https://github.com/tedeler/mclabsim-public.git renode4mc-haw
 cd renode4mc-haw
-git checkout v0.09
+git checkout v0.10
 ```
 
 The message about a "detached HEAD" after `git checkout` is normal.

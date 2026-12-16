@@ -680,7 +680,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
 
         private bool ClockOk(long offset)
         {
-            if(sysCtl.IsClockEnabled(RcgcGpio, clockBit))
+            if(sysCtl.IsPeripheralReady(RcgcGpio, clockBit))
             {
                 clockWarned = false;
                 return true;
@@ -688,10 +688,20 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             if(TivaSysCtl.PeekClockOff()) return false;
             if(!clockWarned)
             {
-                this.Log(LogLevel.Warning,
-                    "GPIO port {0}: access (offset 0x{1:X}) without clock! RCGCGPIO bit {2} must be set " +
-                    "(SysCtlPeripheralEnable). On real hardware this causes a fault.",
-                    portName, offset, clockBit);
+                if(sysCtl.IsClockEnabled(RcgcGpio, clockBit))
+                {
+                    this.Log(LogLevel.Warning,
+                        "GPIO port {0}: access (offset 0x{1:X}) before the port is ready! After setting RCGCGPIO bit {2}, wait until PRGPIO bit {2} is 1 " +
+                        "(while(!(SYSCTL_PRGPIO_R & ...))). On real hardware this causes a fault.",
+                        portName, offset, clockBit);
+                }
+                else
+                {
+                    this.Log(LogLevel.Warning,
+                        "GPIO port {0}: access (offset 0x{1:X}) without clock! RCGCGPIO bit {2} must be set " +
+                        "(SysCtlPeripheralEnable). On real hardware this causes a fault.",
+                        portName, offset, clockBit);
+                }
                 clockWarned = true;
             }
             return false;

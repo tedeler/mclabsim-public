@@ -16,7 +16,7 @@ const EV_RE = /EV:(\d+):(\d+):(\d+):(\d+):([\d,;]*)/;
 // Flanken einer Leitung (sim/models/UartLine.cs, SignalRecorder.Format):
 // Zustand der Simulation (TivaSysCtl.GetStatus, GetCpuRegisters, ReadMemory, PeekRegisters)
 // warnings about a peripheral access (size not supported, no clock …) – may come from the debugger
-const ACCESS_RE = /Attempted (Byte|Word|DoubleWord|QuadWord) (read|write)|isn't supported by the peripheral|without clock|[Uu]nhandled (read|write)/;
+const ACCESS_RE = /Attempted (Byte|Word|DoubleWord|QuadWord) (read|write)|isn't supported by the peripheral|without clock|before the (port|module) is ready|[Uu]nhandled (read|write)/;
 const ST_RE = /ST:(\d+):(\d+):(\d+):(\d+):(\w+|-):([01]):(\d+):([0-9A-F]+):(\S*)/;
 const CR_RE = /CR:(\S*)/;
 // Einzelschritt (TivaSysCtl.StepCpu): SS:<erledigt>:<ok|more|wfi|err>:<PC>

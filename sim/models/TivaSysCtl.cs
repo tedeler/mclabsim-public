@@ -1,7 +1,9 @@
 // System Control (SYSCTL) des TM4C1294 – Basis 0x400FE000.
 //
 // Modelliert wird das, was für Lehrbeispiele nötig ist:
-//  * Clock-Gating:  RCGC*/SCGC*/DCGC* (Takt freigeben) und PR* (Peripherie bereit)
+//  * Clock-Gating:  RCGC*/SCGC*/DCGC* (Takt freigeben) und PR* (Peripherie bereit). Ein PR-Bit wird
+//    erst PeripheralReadyDelayUs nach dem Setzen des RCGC-Bits 1 (siehe IsPeripheralReady); bis dahin
+//    behandeln die Modelle Zugriffe wie ohne Takt – ein Programm ohne Warteschleife auf PR* scheitert.
 //  * Kennung DID0/DID1
 //  * Reset-Taster des Boards: ResetMcu() (siehe dort)
 //  * Zustand für die Anzeige der Web-Konsole: GetStatus(), GetCpuRegisters(), ReadMemory(),
@@ -746,6 +748,86 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             return ((rcgc[(rcgcOffset - RcgcBase) / 4] >> bit) & 1) != 0;
         }
 
+        // Datenblatt 5.5 (z. B. PRGPIO, S. 499): Nach dem Setzen eines RCGC-Bits ist das Modul erst
+        // nach kurzer Zeit bereit, bis dahin liest sich das PR-Bit als 0. Am Board sind das nur wenige
+        // Takte; hier absichtlich einige µs, damit ein Programm ohne Warteschleife auf PR* sicher
+        // scheitert: Die Modelle behandeln Zugriffe vor "bereit" wie Zugriffe ohne Takt (lesen 0,
+        // Schreiben wirkungslos, Warnung). 0 = sofort bereit (altes Verhalten).
+        //   sysbus.sysctl PeripheralReadyDelayUs 5
+        public double PeripheralReadyDelayUs
+        {
+            get { return readyDelayUs; }
+            set { readyDelayUs = Math.Max(0, value); }
+        }
+
+        // true, wenn das Modul (Bit <bit> im RCGC-Register rcgcOffset) Takt hat UND bereit ist.
+        // Bereit ist es, sobald seit dem Setzen des RCGC-Bits PeripheralReadyDelayUs virtuelle Zeit
+        // vergangen ist ODER die CPU in dieser Zeit entsprechend viele Befehle ausgeführt hat (im
+        // Einzelschritt des Debuggers läuft die virtuelle Zeit nicht immer mit).
+        public bool IsPeripheralReady(long rcgcOffset, int bit)
+        {
+            return ((ReadyBits((int)((rcgcOffset - RcgcBase) / 4)) >> bit) & 1) != 0;
+        }
+
+        private uint ReadyBits(int reg)
+        {
+            uint pending = rcgc[reg] & ~prReady[reg];
+            if(pending == 0) return rcgc[reg];
+            SyncCpuTime();
+            double nowUs = machine.LocalTimeSource.ElapsedVirtualTime.TotalMicroseconds;
+            ulong instr;
+            uint mips;
+            CpuProgress(out instr, out mips);
+            ulong needInstr = (ulong)Math.Ceiling(readyDelayUs * mips);
+            for(int b = 0; b < 32; b++)
+            {
+                uint m = 1u << b;
+                if((pending & m) == 0) continue;
+                if(nowUs - prSinceUs[reg, b] >= readyDelayUs || instr - prSinceInstr[reg, b] >= needInstr)
+                {
+                    prReady[reg] |= m;
+                }
+            }
+            return rcgc[reg] & prReady[reg];
+        }
+
+        private void CpuProgress(out ulong instr, out uint mips)
+        {
+            if(readyCpu == null)
+            {
+                readyCpu = machine.GetPeripheralsOfType(typeof(ICPU)).Cast<ICPU>().FirstOrDefault() as TranslationCPU;
+            }
+            // ohne CPU (oder ohne MIPS-Angabe) zählt nur die Zeit
+            instr = readyCpu != null ? readyCpu.ExecutedInstructions : 0;
+            mips = readyCpu != null && readyCpu.PerformanceInMips > 0 ? readyCpu.PerformanceInMips : 1000000;
+        }
+
+        // RCGC-Register reg wird value: neu gesetzte Bits starten die Wartezeit, gelöschte sind sofort
+        // nicht mehr bereit
+        private void RcgcWritten(int reg, uint value)
+        {
+            uint rising = value & ~rcgc[reg];
+            rcgc[reg] = value;
+            prReady[reg] &= value & ~rising;
+            if(rising == 0) return;
+            if(readyDelayUs <= 0)
+            {
+                prReady[reg] |= rising;
+                return;
+            }
+            SyncCpuTime();
+            double nowUs = machine.LocalTimeSource.ElapsedVirtualTime.TotalMicroseconds;
+            ulong instr;
+            uint mips;
+            CpuProgress(out instr, out mips);
+            for(int b = 0; b < 32; b++)
+            {
+                if(((rising >> b) & 1) == 0) continue;
+                prSinceUs[reg, b] = nowUs;
+                prSinceInstr[reg, b] = instr;
+            }
+        }
+
         public uint ReadDoubleWord(long offset)
         {
             if(offset >= RcgcBase && offset < RcgcBase + RegisterCount * 4)
@@ -762,8 +844,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             if(offset >= PrBase && offset < PrBase + RegisterCount * 4)
             {
-                // Peripherie ist sofort "bereit", sobald der Takt freigegeben ist.
-                return rcgc[(offset - PrBase) / 4];
+                // Bereit erst PeripheralReadyDelayUs nach dem Setzen des RCGC-Bits
+                return ReadyBits((int)((offset - PrBase) / 4));
             }
 
             switch(offset)
@@ -786,7 +868,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             if(offset >= RcgcBase && offset < RcgcBase + RegisterCount * 4)
             {
-                rcgc[(offset - RcgcBase) / 4] = value;
+                RcgcWritten((int)((offset - RcgcBase) / 4), value);
             }
             else if(offset >= ScgcBase && offset < ScgcBase + RegisterCount * 4)
             {
@@ -818,6 +900,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public void Reset()
         {
             rcgc = new uint[RegisterCount];
+            prReady = new uint[RegisterCount];
+            prSinceUs = new double[RegisterCount, 32];
+            prSinceInstr = new ulong[RegisterCount, 32];
             scgc = new uint[RegisterCount];
             dcgc = new uint[RegisterCount];
             other = new Dictionary<long, uint>();
@@ -862,6 +947,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const int RegisterCount = 40;   // RCGCWD (0x600) ... RCGCEMAC (0x69C)
 
         private uint[] rcgc;
+        // PR*: schon bereite Bits; Zeitpunkt (µs virtuell) und Befehlsstand beim Setzen des RCGC-Bits
+        private uint[] prReady;
+        private double[,] prSinceUs;
+        private ulong[,] prSinceInstr;
+        private double readyDelayUs = 5;
+        private TranslationCPU readyCpu;
         private uint[] scgc;
         private uint[] dcgc;
         private Dictionary<long, uint> other;

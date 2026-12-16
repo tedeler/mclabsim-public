@@ -919,7 +919,7 @@ namespace Antmicro.Renode.Peripherals.Analog
 
         private bool ClockOk()
         {
-            if(sysCtl.IsClockEnabled(RcgcAdc, clockBit))
+            if(sysCtl.IsPeripheralReady(RcgcAdc, clockBit))
             {
                 clockGateWarned = false;
                 return true;
@@ -927,9 +927,18 @@ namespace Antmicro.Renode.Peripherals.Analog
             if(TivaSysCtl.PeekClockOff()) return false;
             if(!clockGateWarned)
             {
-                this.Log(LogLevel.Warning,
-                    "ADC{0}: access without clock! RCGCADC bit {0} must be set (SysCtlPeripheralEnable). " +
-                    "On real hardware this causes a fault.", clockBit);
+                if(sysCtl.IsClockEnabled(RcgcAdc, clockBit))
+                {
+                    this.Log(LogLevel.Warning,
+                        "ADC{0}: access before the module is ready! After setting RCGCADC bit {0}, wait until PRADC bit {0} is 1 " +
+                        "(while(!(SYSCTL_PRADC_R & ...))). On real hardware this causes a fault.", clockBit);
+                }
+                else
+                {
+                    this.Log(LogLevel.Warning,
+                        "ADC{0}: access without clock! RCGCADC bit {0} must be set (SysCtlPeripheralEnable). " +
+                        "On real hardware this causes a fault.", clockBit);
+                }
                 clockGateWarned = true;
             }
             return false;

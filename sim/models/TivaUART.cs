@@ -1159,7 +1159,7 @@ namespace Antmicro.Renode.Peripherals.UART
 
         private bool ClockOk(long offset)
         {
-            if(sysCtl.IsClockEnabled(RcgcUart, clockBit))
+            if(sysCtl.IsPeripheralReady(RcgcUart, clockBit))
             {
                 clockWarned = false;
                 return true;
@@ -1167,10 +1167,20 @@ namespace Antmicro.Renode.Peripherals.UART
             if(TivaSysCtl.PeekClockOff()) return false;
             if(!clockWarned)
             {
-                this.Log(LogLevel.Warning,
-                    "UART{0}: access (offset 0x{1:X}) without clock! RCGCUART bit {0} must be set " +
-                    "(SysCtlPeripheralEnable). On real hardware this causes a fault.",
-                    clockBit, offset);
+                if(sysCtl.IsClockEnabled(RcgcUart, clockBit))
+                {
+                    this.Log(LogLevel.Warning,
+                        "UART{0}: access (offset 0x{1:X}) before the module is ready! After setting RCGCUART bit {0}, wait until PRUART bit {0} is 1 " +
+                        "(while(!(SYSCTL_PRUART_R & ...))). On real hardware this causes a fault.",
+                        clockBit, offset);
+                }
+                else
+                {
+                    this.Log(LogLevel.Warning,
+                        "UART{0}: access (offset 0x{1:X}) without clock! RCGCUART bit {0} must be set " +
+                        "(SysCtlPeripheralEnable). On real hardware this causes a fault.",
+                        clockBit, offset);
+                }
                 clockWarned = true;
             }
             return false;

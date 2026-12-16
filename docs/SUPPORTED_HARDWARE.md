@@ -95,6 +95,12 @@ counter at the next wrap; `ENABLE = 0` holds the value.
 **Modelled:**
 
 - Clock gating: `RCGC*` (run mode), `SCGC*`/`DCGC*` (stored), `PR*` (peripheral ready).
+- **`PR*` is set only some µs after `RCGC*`** (default 5 µs, `sysbus.sysctl PeripheralReadyDelayUs`;
+  0 = at once). Until then the module counts as "without clock": reads return 0, writes are ignored and
+  a warning "access … before the port/module is ready" is printed. A program without a wait loop on
+  `PRGPIO`/`PRTIMER`/… therefore does not work in the simulator either. Clearing the `RCGC*` bit clears
+  `PR*` at once. On the board the delay is only a few clock cycles (with `-O0` code a missing wait loop
+  sometimes goes unnoticed there – the simulator is deliberately stricter).
 - System clock calculated from `RSCLKCFG`, `PLLFREQ0`, `PLLFREQ1` (sources PIOSC 16 MHz, MOSC 25 MHz,
   LFIOSC, RTC oscillator); `ALTCLKCFG` (PIOSC, RTCOSC 32.768 kHz, LFIOSC). The UART baud rate, the
   timers (2.4) and SysTick with `CLK_SRC = 1` (2.1) use it and follow a change at once.
@@ -107,8 +113,6 @@ counter at the next wrap; `ENABLE = 0` holds the value.
 
 **Limitations:**
 
-- **`PR*` is set immediately** together with `RCGC*`. On the board it takes a few clock cycles, so a
-  missing wait loop on `PRGPIO`/`PRTIMER`/… is not noticed in the simulator.
 - **Access to a peripheral without its clock:** reads return 0, writes are ignored and a warning is
   printed. On the board this causes a **bus fault** (`FaultISR`).
 - **The PLL locks immediately**; `MEMTIM0` (flash/EEPROM wait states) has no effect.
@@ -387,7 +391,7 @@ in its own platform description ([EXPERIMENTS.md](EXPERIMENTS.md), [LABS.md](LAB
 | Topic | Board | Simulator |
 |---|---|---|
 | Access to a peripheral without clock | bus fault | reads 0, writes ignored, warning |
-| Wait for `PR*` after `RCGC*` | necessary | `PR*` is set immediately |
+| Wait for `PR*` after `RCGC*` | necessary | necessary (`PR*` is set some µs after `RCGC*`; accesses before that are ignored with a warning) |
 | Timing of busy-wait loops | depends on clock and flash wait states | ≈ 11 million instructions/s, independent of the system clock |
 | Timer and SysTick after switching to the PLL | run at the system clock | run at the system clock (correct) |
 | UART baud rate after switching to the PLL | system clock | system clock (correct) |

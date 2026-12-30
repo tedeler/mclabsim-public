@@ -1171,7 +1171,8 @@ namespace Antmicro.Renode.Peripherals.UART
                 {
                     this.Log(LogLevel.Warning,
                         "UART{0}: access (offset 0x{1:X}) before the module is ready! After setting RCGCUART bit {0}, wait until PRUART bit {0} is 1 " +
-                        "(while(!(SYSCTL_PRUART_R & ...))). On real hardware this causes a fault.",
+                        "(while(!(SYSCTL_PRUART_R & ...))). If you wait for several modules at once, all bits must be set: (PR & mask) == mask, not != 0. " +
+                        "On real hardware this causes a fault.",
                         clockBit, offset);
                 }
                 else

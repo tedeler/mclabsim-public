@@ -235,7 +235,8 @@ namespace Antmicro.Renode.Peripherals.I2C
                 {
                     this.Log(LogLevel.Warning,
                         "I2C{0}: access (offset 0x{1:X}) before the module is ready! After setting RCGCI2C bit {0}, wait until PRI2C bit {0} is 1 " +
-                        "(while(!(SYSCTL_PRI2C_R & ...))). On real hardware this causes a fault.",
+                        "(while(!(SYSCTL_PRI2C_R & ...))). If you wait for several modules at once, all bits must be set: (PR & mask) == mask, not != 0. " +
+                        "On real hardware this causes a fault.",
                         clockBit, offset);
                 }
                 else

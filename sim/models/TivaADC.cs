@@ -931,7 +931,8 @@ namespace Antmicro.Renode.Peripherals.Analog
                 {
                     this.Log(LogLevel.Warning,
                         "ADC{0}: access before the module is ready! After setting RCGCADC bit {0}, wait until PRADC bit {0} is 1 " +
-                        "(while(!(SYSCTL_PRADC_R & ...))). On real hardware this causes a fault.", clockBit);
+                        "(while(!(SYSCTL_PRADC_R & ...))). If you wait for several modules at once, all bits must be set: (PR & mask) == mask, not != 0. " +
+                        "On real hardware this causes a fault.", clockBit);
                 }
                 else
                 {

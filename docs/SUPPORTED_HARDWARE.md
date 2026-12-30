@@ -99,7 +99,14 @@ counter at the next wrap; `ENABLE = 0` holds the value.
   0 = at once). Until then the module counts as "without clock": reads return 0, writes are ignored and
   a warning "access … before the port/module is ready" is printed. A program without a wait loop on
   `PRGPIO`/`PRTIMER`/… therefore does not work in the simulator either. Clearing the `RCGC*` bit clears
-  `PR*` at once. On the board the delay is only a few clock cycles (with `-O0` code a missing wait loop
+  `PR*` at once.
+- **Several modules switched on together** (in one write, or while another one is not ready yet) become
+  ready one after the other, about 100 instructions apart (`sysbus.sysctl
+  PeripheralReadyStaggerInstructions`, 0 = all at once). The module switched on first – in one write the
+  lowest bit – takes longest. A wait loop that checks several `PR*` bits in one go with `!= 0` instead
+  of `== mask` therefore ends too early, and the next access to a module that is not ready yet is
+  ignored with a warning. Correct: `while ((SYSCTL_PRGPIO_R & mask) != mask) {}`.
+- On the board the delay is only a few clock cycles (with `-O0` code a missing wait loop
   sometimes goes unnoticed there – the simulator is deliberately stricter).
 - System clock calculated from `RSCLKCFG`, `PLLFREQ0`, `PLLFREQ1` (sources PIOSC 16 MHz, MOSC 25 MHz,
   LFIOSC, RTC oscillator); `ALTCLKCFG` (PIOSC, RTCOSC 32.768 kHz, LFIOSC). The UART baud rate, the

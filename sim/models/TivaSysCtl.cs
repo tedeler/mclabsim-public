@@ -2,7 +2,8 @@
 //
 // Modelliert wird das, was für Lehrbeispiele nötig ist:
 //  * Clock-Gating:  RCGC*/SCGC*/DCGC* (Takt freigeben) und PR* (Peripherie bereit). Ein PR-Bit wird
-//    erst PeripheralReadyDelayUs nach dem Setzen des RCGC-Bits 1 (siehe IsPeripheralReady); bis dahin
+//    erst PeripheralReadyDelayUs nach dem Setzen des RCGC-Bits 1 (mehrere gemeinsam eingeschaltete
+//    Module gestaffelt, je ~100 Befehle, siehe PeripheralReadyStaggerInstructions); bis dahin
 //    behandeln die Modelle Zugriffe wie ohne Takt – ein Programm ohne Warteschleife auf PR* scheitert.
 //  * Kennung DID0/DID1
 //  * Reset-Taster des Boards: ResetMcu() (siehe dort)
@@ -760,10 +761,23 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             set { readyDelayUs = Math.Max(0, value); }
         }
 
+        // Werden mehrere Module gemeinsam eingeschaltet (in einem Schreibzugriff oder während ein
+        // anderes noch nicht bereit ist), werden sie nacheinander bereit, je PeripheralReadyStagger-
+        // Instructions Befehle (Standard 100) auseinander. Das zuerst eingeschaltete Modul braucht am
+        // längsten, bei mehreren Bits in einem Schreibzugriff das niedrigste Bit. So fällt eine
+        // Warteschleife auf, die mehrere PR-Bits in einem Schwung abfragt und fälschlich auf "≠ 0"
+        // statt auf "alle Bits gesetzt" prüft: Sie endet, sobald das erste Modul bereit ist, und der
+        // nächste Zugriff auf ein anderes Modul trifft es noch ohne Takt. 0 = keine Staffelung.
+        //   sysbus.sysctl PeripheralReadyStaggerInstructions 100
+        public int PeripheralReadyStaggerInstructions
+        {
+            get { return staggerInstr; }
+            set { staggerInstr = Math.Max(0, value); }
+        }
+
         // true, wenn das Modul (Bit <bit> im RCGC-Register rcgcOffset) Takt hat UND bereit ist.
-        // Bereit ist es, sobald seit dem Setzen des RCGC-Bits PeripheralReadyDelayUs virtuelle Zeit
-        // vergangen ist ODER die CPU in dieser Zeit entsprechend viele Befehle ausgeführt hat (im
-        // Einzelschritt des Debuggers läuft die virtuelle Zeit nicht immer mit).
+        // Bereit ist es, sobald seine Frist abgelaufen ist: nach virtueller Zeit ODER nach Befehlen
+        // (im Einzelschritt des Debuggers läuft die virtuelle Zeit nicht immer mit).
         public bool IsPeripheralReady(long rcgcOffset, int bit)
         {
             return ((ReadyBits((int)((rcgcOffset - RcgcBase) / 4)) >> bit) & 1) != 0;
@@ -778,17 +792,22 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             ulong instr;
             uint mips;
             CpuProgress(out instr, out mips);
-            ulong needInstr = (ulong)Math.Ceiling(readyDelayUs * mips);
-            for(int b = 0; b < 32; b++)
+            UpdateReady(reg, nowUs, instr);
+            return rcgc[reg] & prReady[reg];
+        }
+
+        private void UpdateReady(int reg, double nowUs, ulong instr)
+        {
+            uint pending = rcgc[reg] & ~prReady[reg];
+            for(int b = 0; pending != 0 && b < 32; b++)
             {
                 uint m = 1u << b;
                 if((pending & m) == 0) continue;
-                if(nowUs - prSinceUs[reg, b] >= readyDelayUs || instr - prSinceInstr[reg, b] >= needInstr)
+                if(nowUs >= prDueUs[reg, b] || instr >= prDueInstr[reg, b])
                 {
                     prReady[reg] |= m;
                 }
             }
-            return rcgc[reg] & prReady[reg];
         }
 
         private void CpuProgress(out ulong instr, out uint mips)
@@ -803,16 +822,15 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         }
 
         // RCGC-Register reg wird value: neu gesetzte Bits starten die Wartezeit, gelöschte sind sofort
-        // nicht mehr bereit
+        // nicht mehr bereit. Danach werden alle noch wartenden Module gestaffelt (siehe
+        // PeripheralReadyStaggerInstructions).
         private void RcgcWritten(int reg, uint value)
         {
             uint rising = value & ~rcgc[reg];
-            rcgc[reg] = value;
-            prReady[reg] &= value & ~rising;
-            if(rising == 0) return;
-            if(readyDelayUs <= 0)
+            if(rising == 0 || readyDelayUs <= 0)
             {
-                prReady[reg] |= rising;
+                rcgc[reg] = value;
+                prReady[reg] = (prReady[reg] | rising) & value;
                 return;
             }
             SyncCpuTime();
@@ -820,11 +838,43 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             ulong instr;
             uint mips;
             CpuProgress(out instr, out mips);
+            // was bis jetzt abgelaufen ist, ist bereit und wird nicht mehr verschoben (vor dem
+            // Übernehmen der neuen Bits, deren Frist noch nicht gesetzt ist)
+            for(int r = 0; r < RegisterCount; r++)
+            {
+                UpdateReady(r, nowUs, instr);
+            }
+            rcgc[reg] = value;
+            prReady[reg] &= value & ~rising;
+            ulong delayInstr = (ulong)Math.Ceiling(readyDelayUs * mips);
+            // niedrigstes Bit zuerst eingeschaltet (kleinste Folgenummer) -> braucht am längsten
             for(int b = 0; b < 32; b++)
             {
                 if(((rising >> b) & 1) == 0) continue;
-                prSinceUs[reg, b] = nowUs;
-                prSinceInstr[reg, b] = instr;
+                prDueUs[reg, b] = nowUs + readyDelayUs;
+                prDueInstr[reg, b] = instr + delayInstr;
+                prSeq[reg, b] = ++seqCounter;
+            }
+            if(staggerInstr <= 0) return;
+
+            // alle wartenden Module, das zuletzt eingeschaltete zuerst
+            var waiting = new List<int>();
+            for(int r = 0; r < RegisterCount; r++)
+            {
+                uint pending = rcgc[r] & ~prReady[r];
+                for(int b = 0; b < 32; b++)
+                {
+                    if(((pending >> b) & 1) != 0) waiting.Add(r * 32 + b);
+                }
+            }
+            waiting.Sort((x, y) => prSeq[y / 32, y % 32].CompareTo(prSeq[x / 32, x % 32]));
+            double gapUs = (double)staggerInstr / mips;
+            for(int i = 1; i < waiting.Count; i++)
+            {
+                int pr = waiting[i - 1] / 32, pb = waiting[i - 1] % 32;
+                int r = waiting[i] / 32, b = waiting[i] % 32;
+                prDueUs[r, b] = Math.Max(prDueUs[r, b], prDueUs[pr, pb] + gapUs);
+                prDueInstr[r, b] = Math.Max(prDueInstr[r, b], prDueInstr[pr, pb] + (ulong)staggerInstr);
             }
         }
 
@@ -901,8 +951,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             rcgc = new uint[RegisterCount];
             prReady = new uint[RegisterCount];
-            prSinceUs = new double[RegisterCount, 32];
-            prSinceInstr = new ulong[RegisterCount, 32];
+            prDueUs = new double[RegisterCount, 32];
+            prDueInstr = new ulong[RegisterCount, 32];
+            prSeq = new ulong[RegisterCount, 32];
+            seqCounter = 0;
             scgc = new uint[RegisterCount];
             dcgc = new uint[RegisterCount];
             other = new Dictionary<long, uint>();
@@ -947,10 +999,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const int RegisterCount = 40;   // RCGCWD (0x600) ... RCGCEMAC (0x69C)
 
         private uint[] rcgc;
-        // PR*: schon bereite Bits; Zeitpunkt (µs virtuell) und Befehlsstand beim Setzen des RCGC-Bits
+        // PR*: schon bereite Bits; Frist (µs virtuell / Befehlsstand), ab der ein Bit bereit ist;
+        // Folgenummer des Einschaltens (für die Staffelung)
         private uint[] prReady;
-        private double[,] prSinceUs;
-        private ulong[,] prSinceInstr;
+        private double[,] prDueUs;
+        private ulong[,] prDueInstr;
+        private ulong[,] prSeq;
+        private ulong seqCounter;
+        private int staggerInstr = 100;
         private double readyDelayUs = 5;
         private TranslationCPU readyCpu;
         private uint[] scgc;

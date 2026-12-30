@@ -1366,7 +1366,8 @@ namespace Antmicro.Renode.Peripherals.Timers
                 {
                     this.Log(LogLevel.Warning,
                         "Timer: access before the module is ready! After setting RCGCTIMER bit {0}, wait until PRTIMER bit {0} is 1 " +
-                        "(while(!(SYSCTL_PRTIMER_R & ...))). On real hardware this causes a fault.", clockBit);
+                        "(while(!(SYSCTL_PRTIMER_R & ...))). If you wait for several modules at once, all bits must be set: (PR & mask) == mask, not != 0. " +
+                        "On real hardware this causes a fault.", clockBit);
                 }
                 else
                 {

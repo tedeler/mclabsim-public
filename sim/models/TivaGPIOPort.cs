@@ -692,7 +692,8 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
                 {
                     this.Log(LogLevel.Warning,
                         "GPIO port {0}: access (offset 0x{1:X}) before the port is ready! After setting RCGCGPIO bit {2}, wait until PRGPIO bit {2} is 1 " +
-                        "(while(!(SYSCTL_PRGPIO_R & ...))). On real hardware this causes a fault.",
+                        "(while(!(SYSCTL_PRGPIO_R & ...))). If you wait for several modules at once, all bits must be set: (PR & mask) == mask, not != 0. " +
+                        "On real hardware this causes a fault.",
                         portName, offset, clockBit);
                 }
                 else
